@@ -18,4 +18,6 @@
 <resources>
     <dimen name="notification_vertical_offset_landscape">48dp</dimen>
     <dimen name="notification_vertical_offset_portrait">36dp</dimen>
+    <!-- Follows the system font size; about the former fixed 60px on both tablet densities -->
+    <dimen name="danmaku_text_size">24sp</dimen>
 </resources>
