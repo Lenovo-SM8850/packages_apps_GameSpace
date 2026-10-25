@@ -27,4 +27,7 @@ data class SessionState(
     var headsup: Boolean? = null,
     var ringerMode: Int = AudioManager.RINGER_MODE_NORMAL,
     var pulseBassHaptics: Int = 0,
+    var ownsBrightness: Boolean = false,
+    var ownsRingerMode: Boolean = false,
+    var ownsPulseBassHaptics: Boolean = false,
 )
