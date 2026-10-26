@@ -22,12 +22,13 @@ package io.chaldeaprjkt.gamespace.gamebar
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.ComponentName
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.RemoteException
@@ -40,6 +41,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import android.view.animation.AnimationUtils
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -59,6 +61,7 @@ import javax.inject.Inject
 import io.chaldeaprjkt.gamespace.R
 import io.github.miner7222.gamespace.library.GameOption
 import io.chaldeaprjkt.gamespace.data.AppSettings
+import io.github.miner7222.gamespace.GameScreenSampler
 
 interface DanmakuServiceInterface {
     val danmakuNotificationMode: Boolean
@@ -69,7 +72,8 @@ interface DanmakuServiceInterface {
 @ServiceScoped
 class DanmakuService @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val appSettings: AppSettings
+    private val appSettings: AppSettings,
+    private val screenSampler: GameScreenSampler
 ) : DanmakuServiceInterface {
 
     private lateinit var notificationListener: DanmakuServiceListener
@@ -88,6 +92,7 @@ class DanmakuService @Inject constructor(
     private class Danmaku(
         val text: String,
         val view: TextView,
+        val backing: GradientDrawable,
         val lane: Lane,
         val width: Int,
         val speed: Float,
@@ -95,10 +100,13 @@ class DanmakuService @Inject constructor(
         val duration: Long
     ) {
         var finished = false
+        var backingVisible = false
+        var darkSamples = 0
+        var backingAnimator: ValueAnimator? = null
         var endRunnable: Runnable? = null
     }
 
-    private val density = context.resources.displayMetrics.density
+    private class SampleTarget(val danmaku: Danmaku, val bounds: Rect)
 
     private val windowManager: WindowManager = context.getSystemService(WindowManager::class.java)!!
 
@@ -145,8 +153,11 @@ class DanmakuService @Inject constructor(
     private var laneGap = 0f
     private var drainAfterAttach = false
 
+    private var samplingEnabled = false
+    private var lastFrameAt = -1L
     private var destroyed = false
     private var gameVisible = false
+    private val sampleBrightness = Runnable { sampleBackgroundBrightness() }
     private val drainRunnable = Runnable { drainPending() }
 
     fun init() {
@@ -228,9 +239,10 @@ class DanmakuService @Inject constructor(
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         gravity = Gravity.CENTER_VERTICAL
-        setTextColor(Color.WHITE)
-        setPadding((8 * density).toInt(), (4 * density).toInt(),
-                (8 * density).toInt(), (4 * density).toInt())
+        setTextColor(context.getColor(R.color.danmaku_text))
+        val paddingHorizontal = resources.getDimensionPixelSize(R.dimen.danmaku_padding_horizontal)
+        val paddingVertical = resources.getDimensionPixelSize(R.dimen.danmaku_padding_vertical)
+        setPadding(paddingHorizontal, paddingVertical, paddingHorizontal, paddingVertical)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.danmaku_text_size))
         isFocusable = false
         isClickable = false
@@ -247,7 +259,7 @@ class DanmakuService @Inject constructor(
         val metrics = windowManager.currentWindowMetrics
         screenWidth = metrics.bounds.width()
         screenHeight = metrics.bounds.height()
-        laneGap = LANE_GAP_DP * density
+        laneGap = context.resources.getDimension(R.dimen.danmaku_lane_gap)
 
         // Every line has the same height, so one probe line sizes all lanes.
         measurer.text = LINE_HEIGHT_PROBE
@@ -256,7 +268,7 @@ class DanmakuService @Inject constructor(
             View.MeasureSpec.UNSPECIFIED
         )
         lineHeight = measurer.measuredHeight
-        val pitch = lineHeight + (LANE_SPACING_DP * density).toInt()
+        val pitch = lineHeight + context.resources.getDimensionPixelSize(R.dimen.danmaku_lane_spacing)
 
         // Keep the text of the base lane where the single line used to sit.
         val baseTop = getOffsetForPosition() - measurer.paddingTop
@@ -392,12 +404,18 @@ class DanmakuService @Inject constructor(
 
     private fun place(line: Pending, lane: Lane, now: Long) {
         val view = createTextView(line.text)
+        val backing = GradientDrawable().apply {
+            setColor(context.getColor(R.color.danmaku_backing))
+            cornerRadius = context.resources.getDimension(R.dimen.danmaku_backing_radius)
+            alpha = 0
+        }
+        view.background = backing
         view.layoutParams = FrameLayout.LayoutParams(line.width, lineHeight,
                 Gravity.TOP or Gravity.LEFT).apply { topMargin = lane.top - bandTop }
         // The line starts just outside the right edge and ends just outside the left edge.
         view.translationX = screenWidth.toFloat()
         val duration = ((screenWidth + line.width) / line.speed).toLong()
-        val danmaku = Danmaku(line.text, view, lane, line.width, line.speed, now,
+        val danmaku = Danmaku(line.text, view, backing, lane, line.width, line.speed, now,
                 duration)
         active.add(danmaku)
         lastInLane[lane] = danmaku
@@ -417,24 +435,29 @@ class DanmakuService @Inject constructor(
         val end = Runnable { finish(danmaku) }
         danmaku.endRunnable = end
         handler.postDelayed(end, duration + END_BACKSTOP_MS)
+        ensureBrightnessSampling()
     }
 
     private fun finish(danmaku: Danmaku) {
         if (danmaku.finished) return
         danmaku.finished = true
         danmaku.endRunnable?.let { handler.removeCallbacks(it) }
+        danmaku.backingAnimator?.cancel()
         danmaku.view.animate().cancel()
         container.removeView(danmaku.view)
         active.remove(danmaku)
         if (active.isEmpty()) {
+            stopBrightnessSampling()
             if (pending.isEmpty()) removeWindow()
         }
     }
 
     private fun clearActive() {
+        stopBrightnessSampling()
         active.toList().forEach { danmaku ->
             danmaku.finished = true
             danmaku.endRunnable?.let { handler.removeCallbacks(it) }
+            danmaku.backingAnimator?.cancel()
             danmaku.view.animate().cancel()
         }
         container.removeAllViews()
@@ -452,12 +475,91 @@ class DanmakuService @Inject constructor(
     }
 
     private fun removeWindow() {
+        stopBrightnessSampling()
         if (container.parent != null) {
             try {
                 windowManager.removeViewImmediate(container)
             } catch (e: RuntimeException) {
                 Log.e(TAG, "Failed to remove the danmaku window", e)
             }
+        }
+    }
+
+    private fun ensureBrightnessSampling() {
+        if (samplingEnabled || destroyed || !danmakuNotificationMode) return
+        samplingEnabled = true
+        handler.post(sampleBrightness)
+    }
+
+    private fun stopBrightnessSampling() {
+        samplingEnabled = false
+        lastFrameAt = -1L
+        screenSampler.setDanmakuRegion(null)
+        handler.removeCallbacks(sampleBrightness)
+    }
+
+    /** Where the readable part of a line is on the screen, if visible. */
+    private fun getTextBoundsOnScreen(danmaku: Danmaku): Rect? {
+        val view = danmaku.view
+        val left = view.left + view.translationX
+        return Rect(
+            floor(left).toInt() + view.paddingLeft,
+            danmaku.lane.top + view.paddingTop,
+            ceil(left).toInt() + danmaku.width - view.paddingRight,
+            danmaku.lane.top + lineHeight - view.paddingBottom
+        ).takeIf { it.intersect(0, 0, screenWidth, screenHeight) && !it.isEmpty }
+    }
+
+    private fun sampleBackgroundBrightness() {
+        if (!samplingEnabled) return
+        if (!danmakuNotificationMode || active.isEmpty()) {
+            stopBrightnessSampling()
+            return
+        }
+        val targets = active.mapNotNull { danmaku ->
+            getTextBoundsOnScreen(danmaku)?.let { SampleTarget(danmaku, it) }
+        }
+        screenSampler.setDanmakuRegion(if (targets.isEmpty()) null else
+                Rect(0, layoutParams.y, screenWidth, layoutParams.y + layoutParams.height))
+        val frame = screenSampler.freshFrame()
+        if (frame == null) {
+            // Keep text readable if a capture failed; wait while the first one is pending.
+            if (!screenSampler.awaitingFrame()) targets.forEach { updateBacking(it.danmaku, null) }
+        } else if (frame.capturedAt != lastFrameAt) {
+            lastFrameAt = frame.capturedAt
+            targets.forEach { target ->
+                if (!target.danmaku.finished) {
+                    updateBacking(target.danmaku, frame.brightShare(target.bounds, BRIGHT_LUMINANCE))
+                }
+            }
+        }
+        handler.postDelayed(sampleBrightness, BRIGHTNESS_SAMPLE_INTERVAL)
+    }
+
+    private fun updateBacking(danmaku: Danmaku, brightShare: Float?) {
+        val showBacking = when {
+            brightShare == null || brightShare >= BRIGHT_SHARE_SHOW -> {
+                danmaku.darkSamples = 0
+                true
+            }
+            brightShare < BRIGHT_SHARE_HIDE -> {
+                danmaku.darkSamples++
+                danmaku.backingVisible && danmaku.darkSamples < DARK_SAMPLES_TO_HIDE
+            }
+            else -> {
+                danmaku.darkSamples = 0
+                danmaku.backingVisible
+            }
+        }
+        if (showBacking == danmaku.backingVisible) return
+        danmaku.backingVisible = showBacking
+        danmaku.backingAnimator?.cancel()
+        danmaku.backingAnimator = ValueAnimator.ofInt(danmaku.backing.alpha,
+                if (showBacking) BACKING_ALPHA else 0).apply {
+            duration = context.resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
+            interpolator = AnimationUtils.loadInterpolator(context, android.R.interpolator.fast_out_slow_in)
+            addUpdateListener { danmaku.backing.alpha = it.animatedValue as Int }
+            start()
         }
     }
 
@@ -474,8 +576,6 @@ class DanmakuService @Inject constructor(
 
         private const val MAX_LANES = 8
         private const val MAX_LANE_STEPS = 16
-        private const val LANE_SPACING_DP = 2
-        private const val LANE_GAP_DP = 32f
         private const val FRAME_SKEW_MS = 32L
 
         private const val MAX_PENDING = 64
@@ -483,5 +583,11 @@ class DanmakuService @Inject constructor(
         private const val MAX_RETRY_DELAY = 500L
         private const val END_BACKSTOP_MS = 1000L
 
+        private const val BRIGHTNESS_SAMPLE_INTERVAL = 200L
+        private const val BRIGHT_LUMINANCE = 0.7f
+        private const val BRIGHT_SHARE_SHOW = 0.08f
+        private const val BRIGHT_SHARE_HIDE = 0.04f
+        private const val DARK_SAMPLES_TO_HIDE = 2
+        private const val BACKING_ALPHA = 102
     }
 }
