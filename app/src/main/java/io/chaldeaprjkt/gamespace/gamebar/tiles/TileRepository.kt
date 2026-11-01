@@ -272,9 +272,15 @@ class TileRepository @Inject constructor(
     var onBeforePlatformAction: ((String) -> Unit)? = null
     var onScreenshotComplete: (() -> Unit)? = null
     var onScreenOff: (() -> Unit)? = null
+    private class ScreenshotCapture(val restoreOverlays: (() -> Unit)?)
+
+    private var screenshotSessionVisible = false
+    private var screenshotCapture: ScreenshotCapture? = null
     private val latestResults = mutableStateMapOf<String, TileActionResult>()
     private val mutableActionResults = MutableSharedFlow<TileActionCompletion>(extraBufferCapacity = 16)
     val actionResults = mutableActionResults.asSharedFlow()
+    private val mutableScreenshotSuccess = MutableStateFlow<Boolean?>(null)
+    val screenshotSuccess = mutableScreenshotSuccess.asStateFlow()
     private val mutableStartupCleanup = MutableStateFlow<MemoryCleanupResult?>(null)
     val startupMemoryCleanup = mutableStartupCleanup.asStateFlow()
     private val mutableWifiLowLatencyActive = MutableStateFlow(false)
@@ -298,6 +304,48 @@ class TileRepository @Inject constructor(
         mutableActionResults.tryEmit(TileActionCompletion(id, result))
     }
 
+    internal fun setScreenshotSessionVisible(visible: Boolean) {
+        if (screenshotSessionVisible == visible) return
+        screenshotSessionVisible = visible
+        if (!visible) {
+            // Release the old overlay state before a replacement game can use it.
+            val capture = screenshotCapture
+            screenshotCapture = null
+            capture?.restoreOverlays?.invoke()
+            latestResults.remove(AxPlatformClient.FEATURE_SCREENSHOT)
+            mutableScreenshotSuccess.value = null
+        }
+    }
+
+    private fun takeScreenshot() {
+        if (!listening || !screenshotSessionVisible || screenshotCapture != null) return
+        val capture = ScreenshotCapture(onScreenshotComplete)
+        screenshotCapture = capture
+        onBeforePlatformAction?.invoke(AxPlatformClient.FEATURE_SCREENSHOT)
+        mutableScreenshotSuccess.value = null
+        stateHandler.postDelayed({
+            if (screenshotCapture !== capture) return@postDelayed
+            try {
+                screenshotHelper.takeScreenshot(
+                    WindowManager.TAKE_SCREENSHOT_FULLSCREEN,
+                    WindowManager.ScreenshotSource.SCREENSHOT_OTHER,
+                    stateHandler
+                ) { uri -> finishScreenshot(capture, uri != null) }
+            } catch (_: RuntimeException) {
+                finishScreenshot(capture, false)
+            }
+        }, 500)
+    }
+
+    private fun finishScreenshot(capture: ScreenshotCapture, successful: Boolean) {
+        if (screenshotCapture !== capture) return
+        screenshotCapture = null
+        capture.restoreOverlays?.invoke()
+        mutableScreenshotSuccess.value = successful
+        publishResult(AxPlatformClient.FEATURE_SCREENSHOT, TileActionResult(
+            context.getString(if (successful) R.string.game_screenshot_saved
+                else R.string.game_screenshot_failed), successful))
+    }
 
     private val platformListener = object : AxPlatformClient.Listener() {
         override fun onStateChanged(key: String, state: Bundle) {
@@ -392,7 +440,9 @@ class TileRepository @Inject constructor(
     fun init(platform: AxPlatformClient) {
         this.platform = platform
         listening = true
+        recording.start()
         latestResults.clear()
+        mutableScreenshotSuccess.value = null
         mutableStartupCleanup.value = null
         mutableWifiLowLatencyActive.value = false
         context.registerReceiver(ringerReceiver,
@@ -554,7 +604,9 @@ class TileRepository @Inject constructor(
     }
 
     fun dispose() {
+        setScreenshotSessionVisible(false)
         listening = false
+        recording.dispose()
         context.unregisterReceiver(ringerReceiver)
         mutableStartupCleanup.value = null
         mutableWifiLowLatencyActive.value = false
@@ -733,7 +785,9 @@ class TileRepository @Inject constructor(
                 else -> observedSetting?.let { { secureEnabled(it) } }
             },
             toggleAction = {
-                onBeforePlatformAction?.invoke(feature)
+                if (feature != AxPlatformClient.FEATURE_SCREENSHOT) {
+                    onBeforePlatformAction?.invoke(feature)
+                }
                 when (feature) {
                     AxPlatformClient.FEATURE_ZEN -> {
                         val enabled = Settings.Global.getInt(context.contentResolver, Settings.Global.ZEN_MODE, 0) != 0
@@ -746,16 +800,7 @@ class TileRepository @Inject constructor(
                             openSettings(Settings.ACTION_VPN_SETTINGS)
                         }
                     }
-                    AxPlatformClient.FEATURE_SCREENSHOT -> {
-                        stateHandler.postDelayed({
-                            if (!listening) return@postDelayed
-                            screenshotHelper.takeScreenshot(
-                                WindowManager.TAKE_SCREENSHOT_FULLSCREEN,
-                                WindowManager.ScreenshotSource.SCREENSHOT_OTHER,
-                                stateHandler
-                            ) { onScreenshotComplete?.invoke() }
-                        }, 500)
-                    }
+                    AxPlatformClient.FEATURE_SCREENSHOT -> takeScreenshot()
                     else -> platform.toggle(feature)
                 }
             },

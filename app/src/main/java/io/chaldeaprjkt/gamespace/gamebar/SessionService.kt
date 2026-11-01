@@ -476,6 +476,7 @@ class SessionService : Hilt_SessionService() {
     private fun updateGameUiVisibility() {
         val show = frameworkGameVisible && gamePackage != null && !suspended
         sidebar.setGameVisible(show)
+        tileRepository.setScreenshotSessionVisible(show)
         publishTouchPolicy()
         aspectRatioGesture.setGameVisible(show)
         updateDanmakuVisibility()
