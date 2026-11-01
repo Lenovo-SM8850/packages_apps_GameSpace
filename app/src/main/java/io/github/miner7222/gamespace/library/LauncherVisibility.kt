@@ -18,6 +18,5 @@ object LibraryKeys {
     const val HIDE = "gamespace_hide_games"
     const val EXCEPTIONS = "gamespace_home_exceptions"
     const val HIDDEN = "gamespace_launcher_hidden_packages"
-    const val HINT = "gamespace_library_hint_dismissed"
     const val SORT = "gamespace_library_sort"
 }

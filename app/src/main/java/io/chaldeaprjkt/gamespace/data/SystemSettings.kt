@@ -171,5 +171,14 @@ class SystemSettings @Inject constructor(
                 io.github.miner7222.gamespace.library.ModePreferences.DEFAULT, value, userId)
         }
 
+    var libraryHomeExceptions: Set<String>
+        get() = Settings.Secure.getStringForUser(resolver, "gamespace_home_exceptions", userId)
+            .orEmpty().split(',').filter { it.isNotEmpty() }.toSet()
+        set(value) { Settings.Secure.putStringForUser(resolver, "gamespace_home_exceptions", value.sorted().joinToString(","), userId) }
+
+    var librarySort: Int
+        get() = Settings.Secure.getIntForUser(resolver, "gamespace_library_sort", 0, userId)
+        set(value) { Settings.Secure.putIntForUser(resolver, "gamespace_library_sort", value, userId) }
+
     private fun Boolean.toInt() = if (this) 1 else 0
 }

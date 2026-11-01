@@ -58,6 +58,7 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CONTROL_INCALL_EXPERIENCE" />
 
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
@@ -83,6 +84,13 @@
 
         <activity
             android:name=".settings.SettingsActivity"
+            android:exported="true" />
+
+        <activity
+            android:name="io.github.miner7222.gamespace.library.LibraryActivity"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/settings_title"
+            android:theme="@style/LibraryTheme"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
