@@ -341,6 +341,7 @@ class SessionService : Hilt_SessionService() {
             releaseWifiLock()
             Log.w(TAG, "Cannot hold the low-latency Wi-Fi lock", e)
         } finally {
+            publishWifiLockState()
         }
     }
 
@@ -353,7 +354,13 @@ class SessionService : Hilt_SessionService() {
         } catch (e: RuntimeException) {
             Log.w(TAG, "Cannot release the low-latency Wi-Fi lock", e)
         } finally {
+            publishWifiLockState()
         }
+    }
+
+    private fun publishWifiLockState() {
+        tileRepository.setWifiLowLatencyActive(
+            gamePackage != null && wifiPackage == gamePackage && wifiLock?.isHeld == true)
     }
 
     private fun refreshInGameOptions() {
