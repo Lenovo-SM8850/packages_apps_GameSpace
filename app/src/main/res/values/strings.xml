@@ -217,6 +217,7 @@
     <string name="dashboard_brightness">Brightness</string>
     <string name="dashboard_auto_brightness">Auto brightness</string>
     <string name="dashboard_media_volume">Media volume</string>
+    <string name="dashboard_media_output">Media output</string>
     <string name="dashboard_on">On</string>
     <string name="dashboard_off">Off</string>
     <string name="dashboard_game_default">This game\'s default</string>

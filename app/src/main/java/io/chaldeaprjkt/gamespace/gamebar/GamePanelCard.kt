@@ -185,7 +185,10 @@ fun GamePanelCard(
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
                         .padding(horizontal = px).padding(top = if (compact) 6.dp else 10.dp, bottom = 12.dp)) {
                         if (graphExpanded) FpsGraph(Modifier.padding(bottom = 10.dp), fpsInteractor)
-                        DashboardSliders(interactor, mediaVolume, compact)
+                        DashboardSliders(interactor, mediaVolume, compact, onOutput = {
+                            onDismiss()
+                            mediaVolume.openOutputSwitcher()
+                        })
                         Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                         DashboardGrid(tiles.take(mainCount), columns, tablet, compact, tileHeight, recording,
                             onTile = activateTile,
@@ -374,7 +377,8 @@ private fun DashboardAuxButton(compact: Boolean, secondRow: Boolean, selected: B
 }
 
 @Composable
-private fun DashboardSliders(brightness: BrightnessInteractor, media: MediaVolumeController, compact: Boolean) {
+private fun DashboardSliders(brightness: BrightnessInteractor, media: MediaVolumeController, compact: Boolean,
+    onOutput: () -> Unit) {
     val info by brightness.brightnessInfo.collectAsState()
     val auto by brightness.isAuto.collectAsState()
     val volume by media.state.collectAsState()
@@ -397,6 +401,8 @@ private fun DashboardSliders(brightness: BrightnessInteractor, media: MediaVolum
                 stringResource(R.string.dashboard_media_volume), Icons.Rounded.VolumeUp, compact, Modifier.weight(1f)) {
                 media.setVolume(volume.minimum + (it * span).roundToInt())
             }
+            DashboardAuxButton(compact, secondRow = true, selected = null, enabled = true,
+                label = stringResource(R.string.dashboard_media_output), icon = Icons.Rounded.Speaker, onClick = onOutput)
         }
     }
 }
