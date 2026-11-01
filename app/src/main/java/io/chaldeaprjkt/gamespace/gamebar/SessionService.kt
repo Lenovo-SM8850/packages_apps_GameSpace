@@ -157,6 +157,7 @@ class SessionService : Hilt_SessionService() {
         Log.d(TAG, "SessionService created")
         PreferenceManager.getDefaultSharedPreferences(this)
             .registerOnSharedPreferenceChangeListener(preferenceListener)
+        SidebarVisibility.setGame(this, null)
         io.github.miner7222.gamespace.library.SessionRecovery.recoverIfIdle(this)
         contentResolver.registerContentObserver(
             Settings.System.getUriFor("bypass_charge_enabled"), false, bypassObserver)
@@ -277,6 +278,7 @@ class SessionService : Hilt_SessionService() {
         
         session.unregister()
         session.register(packageName)
+        SidebarVisibility.setGame(this, packageName)
         
         applyGameModeConfig(packageName)
         applyAutoDnd()
@@ -292,6 +294,7 @@ class SessionService : Hilt_SessionService() {
 
     private fun stopGameSession() {
         Log.i(TAG, "Stopping game session")
+        SidebarVisibility.setGame(this, null)
         releaseWifiLock()
 
         setGameUiVisible(false)
@@ -349,6 +352,7 @@ class SessionService : Hilt_SessionService() {
     }
 
     private fun refreshInGameOptions() {
+        SidebarVisibility.refresh(this)
         if (gamePackage == null) return
         session.applyOptions()
         gamePackage?.let { applyGameModeConfig(it) }
@@ -412,6 +416,7 @@ class SessionService : Hilt_SessionService() {
         Log.d(TAG, "SessionService destroyed")
         PreferenceManager.getDefaultSharedPreferences(this)
             .unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        SidebarVisibility.setGame(this, null)
         optionsObservation?.close()
         optionsObservation = null
         wifiMonitoring = false
