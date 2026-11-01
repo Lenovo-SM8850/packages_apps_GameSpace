@@ -39,6 +39,7 @@ class LibraryRepository @Inject constructor(
         settings.userGames = games
         modes.applyRuntimeMode(packageName,
             games.first { it.packageName == packageName }.mode)
+        LauncherVisibility.sync(context, context.userId)
     }
 
     fun unregister(packageName: String): RemovedGame? {
@@ -56,6 +57,7 @@ class LibraryRepository @Inject constructor(
         settings.userGames = settings.userGames.filter { it.packageName != packageName }
         modes.setIntervention(packageName, null)
         settings.libraryHomeExceptions = settings.libraryHomeExceptions - packageName
+        LauncherVisibility.sync(context, context.userId)
         return removed
     }
 
@@ -66,6 +68,7 @@ class LibraryRepository @Inject constructor(
         modes.setGameModeFor(pkg, settings, removed.game.mode)
         GameSplitAspectRatio.setEnabled(context.contentResolver, pkg, removed.keepAspectRatio)
         if (removed.wasDenied) writeDenied(readDenied().apply { add(pkg) })
+        LauncherVisibility.sync(context, context.userId)
     }
 
     fun launch(packageName: String) {

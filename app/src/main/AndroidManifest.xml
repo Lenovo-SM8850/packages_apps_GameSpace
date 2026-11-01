@@ -70,6 +70,12 @@
         android:theme="@style/GameSpaceTheme"
         android:enableOnBackInvokedCallback="true">
         
+        <provider
+            android:name="io.github.miner7222.gamespace.library.LibraryInitializer"
+            android:authorities="io.chaldeaprjkt.gamespace.library.initializer"
+            android:directBootAware="true"
+            android:exported="false" />
+
         <receiver
             android:name="io.github.miner7222.gamespace.library.SidebarStateReceiver"
             android:directBootAware="true"

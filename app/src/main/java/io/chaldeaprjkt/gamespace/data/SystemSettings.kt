@@ -171,6 +171,10 @@ class SystemSettings @Inject constructor(
                 io.github.miner7222.gamespace.library.ModePreferences.DEFAULT, value, userId)
         }
 
+    var libraryHideGames: Boolean
+        get() = Settings.Secure.getIntForUser(resolver, "gamespace_hide_games", 0, userId) == 1
+        set(value) { Settings.Secure.putIntForUser(resolver, "gamespace_hide_games", if (value) 1 else 0, userId) }
+
     var libraryHomeExceptions: Set<String>
         get() = Settings.Secure.getStringForUser(resolver, "gamespace_home_exceptions", userId)
             .orEmpty().split(',').filter { it.isNotEmpty() }.toSet()
