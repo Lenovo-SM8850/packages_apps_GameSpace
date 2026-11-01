@@ -29,6 +29,7 @@ import android.os.RemoteException
 import android.util.Log
 import dagger.hilt.android.AndroidEntryPoint
 import io.chaldeaprjkt.gamespace.data.AppSettings
+import io.github.miner7222.gamespace.library.GameOption
 import javax.inject.Inject
 
 @AndroidEntryPoint(Service::class)
@@ -45,7 +46,7 @@ class ThreeFingerStateService : Hilt_ThreeFingerStateService() {
         val game = SessionService.gamePackage
         val data = Bundle().apply {
             putString(KEY_GAME_PACKAGE, game)
-            putBoolean(KEY_SUPPRESSED, game != null && appSettings.noThreeScreenshot)
+            putBoolean(KEY_SUPPRESSED, game != null && appSettings.inGameOptions.current(GameOption.SCREENSHOT) == 1)
         }
         try {
             target.send(Message.obtain(null, MSG_STATE).apply { this.data = data })

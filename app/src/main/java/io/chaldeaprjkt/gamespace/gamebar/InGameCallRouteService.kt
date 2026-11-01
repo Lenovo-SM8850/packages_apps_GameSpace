@@ -20,6 +20,7 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 import dagger.hilt.android.AndroidEntryPoint
 import io.chaldeaprjkt.gamespace.data.AppSettings
+import io.github.miner7222.gamespace.library.GameOption
 import javax.inject.Inject
 
 internal enum class InGameCallRoute { UNDECIDED, KEEP, SPEAKER }
@@ -69,7 +70,7 @@ class InGameCallRouteService : Hilt_InGameCallRouteService() {
     private fun decide(call: Call) {
         if (call !in undecidedCalls) return
         val autoAnswerInGame =
-            SessionService.gamePackage != null && appSettings.callsMode == 1
+            SessionService.gamePackage != null && appSettings.inGameOptions.current(GameOption.CALLS) == 1
         when (inGameCallRoute(call.details.state, callAudioState?.route, autoAnswerInGame)) {
             InGameCallRoute.UNDECIDED -> return
             InGameCallRoute.KEEP -> Unit
