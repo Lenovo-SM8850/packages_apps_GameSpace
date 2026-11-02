@@ -124,12 +124,41 @@ class GameSidebar(
     private var gameVisible = false
     private var gamePackage: String? = null
     private var gameTaskId = ActivityTaskManager.INVALID_TASK_ID
+    // The task the framework named for this session; other tasks of the game are not used.
+    var sessionTaskId = ActivityTaskManager.INVALID_TASK_ID
+        private set
     private var taskListenerRegistered = false
 
     private lateinit var gameBarView: ComposeView
     private var panelView: View? = null
 
+    private var sessionActive = false
     private val firstPaint = Runnable { initActions() }
+    private var attachFailures = 0
+    private val attachGameBar = Runnable {
+        if (sessionActive && !shouldClose && gamePackage != null && ::gameBarView.isInitialized) {
+            runCatching {
+                if (!gameBarView.isAttachedToWindow) {
+                    dockGameBar()
+                    wm.addView(gameBarView, gameBarLayoutParam)
+                    gameBarView.visibility = View.INVISIBLE
+                    gameBarView.alpha = 0f
+                }
+                handler.removeCallbacks(firstPaint)
+                handler.postDelayed(firstPaint, 500)
+            }.onSuccess { attachFailures = 0 }.onFailure {
+                attachFailures++
+                scheduleAttachRetry()
+            }
+        }
+    }
+
+    private fun scheduleAttachRetry() {
+        if (sessionActive && !shouldClose && gamePackage != null && attachFailures < 10) {
+            handler.removeCallbacks(attachGameBar)
+            handler.postDelayed(attachGameBar, TASK_RECHECK_DELAY_MS)
+        }
+    }
 
     private var circleOnLeft = false
     private val dockedOnLeftState = mutableStateOf(false)
@@ -208,9 +237,10 @@ class GameSidebar(
                         task.topActivity?.packageName == packageName)
             }
             val activityTaskManager = ActivityTaskManager.getInstance()
+            val wantedTaskId = if (sessionTaskId != ActivityTaskManager.INVALID_TASK_ID) sessionTaskId else gameTaskId
             val nearbyTasks = activityTaskManager.getTasks(TASK_QUERY_LIMIT).filter(matchesGame)
-            if (nearbyTasks.isEmpty() || (gameTaskId != ActivityTaskManager.INVALID_TASK_ID &&
-                    nearbyTasks.none { it.taskId == gameTaskId })) {
+            if (nearbyTasks.isEmpty() || (wantedTaskId != ActivityTaskManager.INVALID_TASK_ID &&
+                    nearbyTasks.none { it.taskId == wantedTaskId })) {
                 activityTaskManager.getTasks(Int.MAX_VALUE).filter(matchesGame)
             } else {
                 nearbyTasks
@@ -220,10 +250,14 @@ class GameSidebar(
             updateFullscreenVisibility(false)
             return
         }
-        val task = tasks.firstOrNull { it.taskId == gameTaskId }
-            ?: tasks.firstOrNull { it.isFocused }
-            ?: tasks.firstOrNull { it.isVisible }
-            ?: tasks.firstOrNull()
+        val task = if (sessionTaskId != ActivityTaskManager.INVALID_TASK_ID) {
+            tasks.firstOrNull { it.taskId == sessionTaskId }
+        } else {
+            tasks.firstOrNull { it.taskId == gameTaskId }
+                ?: tasks.firstOrNull { it.isFocused }
+                ?: tasks.firstOrNull { it.isVisible }
+                ?: tasks.firstOrNull()
+        }
         gameTaskId = task?.taskId ?: ActivityTaskManager.INVALID_TASK_ID
         val gameTaskFloating = task != null &&
             (task.isFloatingWindow || task.windowingMode == WINDOWING_MODE_FREEFORM)
@@ -244,7 +278,7 @@ class GameSidebar(
     }
 
     private fun updateGameBarVisibility() {
-        gameBarView.visibility = if (gameVisible && barReady && !shouldClose && !gameTaskHidden &&
+        gameBarView.visibility = if (sessionActive && gameVisible && barReady && !shouldClose && !gameTaskHidden &&
             !panelShowing && !screenshotInProgress && !mapperEditing) {
             View.VISIBLE
         } else {
@@ -265,7 +299,8 @@ class GameSidebar(
 
     @SuppressLint("ClickableViewAccessibility")
     fun onCreate() {
-        tileRepository.onBeforePlatformAction = { feature ->
+        tileRepository.onBeforePlatformAction = beforeAction@{ feature ->
+            if (!sessionActive) return@beforeAction
             when (feature) {
                 AxPlatformClient.FEATURE_SCREENSHOT -> {
                     screenshotInProgress = true
@@ -283,7 +318,8 @@ class GameSidebar(
                 }
             }
         }
-        tileRepository.onScreenshotComplete = {
+        tileRepository.onScreenshotComplete = screenshotComplete@{
+            if (!sessionActive) return@screenshotComplete
             screenshotInProgress = false
             panelView?.let { view ->
                 panelLayoutParam.flags = panelLayoutParam.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -300,6 +336,7 @@ class GameSidebar(
                     setContent {
                         val recording by tileRepository.recordingState.collectAsState()
                         LaunchedEffect(showFpsState.value) {
+                            if (!sessionActive) return@LaunchedEffect
                             updateFpsTracking()
                             if (!pillExpanded) {
                                 gameBarLayoutParam.width = px(handleWidthDp(showFpsState.value))
@@ -308,7 +345,7 @@ class GameSidebar(
                             }
                         }
                         LaunchedEffect(recording.phase) {
-                            if (pillExpanded) updateMiniBarLayout()
+                            if (sessionActive && pillExpanded) updateMiniBarLayout()
                         }
                         CompositionLocalProvider(
                             LocalOnBackPressedDispatcherOwner provides noOpBackDispatcherOwner,
@@ -327,7 +364,7 @@ class GameSidebar(
                                 dockedOnLeft = dockedOnLeftState.value,
                                 recording = recording,
                                 onShowPanel = { expandFps -> handler.post { showPanel(expandFps) } },
-                                onStopRecording = { tileRepository.stopRecording() },
+                                onStopRecording = { if (sessionActive) tileRepository.stopRecording() },
                                 pillExpanded = pillExpandedState.value,
                                 collapseInstantly = pillSnapState.value,
                                 onExpanded = { handler.post { setPillExpanded(true) } },
@@ -340,7 +377,8 @@ class GameSidebar(
                                         if (pillExpanded) scheduleMiniCollapse() else scheduleIdle()
                                     }
                                 },
-                                onDragStart = {
+                                onDragStart = dragStart@{
+                                    if (!sessionActive) return@dragStart Pair(0, 0)
                                     val loc = IntArray(2)
                                     gameBarView.getLocationOnScreen(loc)
                                     gameBarLayoutParam.gravity = Gravity.TOP or Gravity.LEFT
@@ -350,12 +388,14 @@ class GameSidebar(
                                     runCatching { wm.updateViewLayout(gameBarView, gameBarLayoutParam) }
                                     Pair(loc[0], loc[1])
                                 },
-                                onDragUpdate = { x, y ->
+                                onDragUpdate = dragUpdate@{ x, y ->
+                                    if (!sessionActive) return@dragUpdate
                                     gameBarLayoutParam.x = x
                                     gameBarLayoutParam.y = y
                                     runCatching { wm.updateViewLayout(gameBarView, gameBarLayoutParam) }
                                 },
-                                onDragEnd = { x, y ->
+                                onDragEnd = dragEnd@{ x, y ->
+                                    if (!sessionActive) return@dragEnd
                                     circleOnLeft = x < halfWidth
                                     dockedOnLeftState.value = circleOnLeft
                                     appSettings.x = if (circleOnLeft) -1 else 1
@@ -396,12 +436,17 @@ class GameSidebar(
             setPillExpanded(false)
         }
         updateGameBarVisibility()
-        mapperController.setGameVisible(visible)
+        mapperController.setGameVisible(visible && sessionActive)
     }
 
     private var sessionUserId = context.userId
 
-    fun onGameStart(packageName: String) {
+    fun onGameStart(packageName: String, active: Boolean = true,
+            taskId: Int = ActivityTaskManager.INVALID_TASK_ID) {
+        handler.removeCallbacks(attachGameBar)
+        handler.removeCallbacks(firstPaint)
+        sessionActive = active
+        attachFailures = 0
         sessionUserId = context.userId
         shouldClose = false
         barReady = false
@@ -413,7 +458,8 @@ class GameSidebar(
         updateFullscreenVisibility(false)
         gamePackage = packageName
         fpsTextState.value = ""
-        gameTaskId = ActivityTaskManager.INVALID_TASK_ID
+        sessionTaskId = taskId
+        gameTaskId = taskId
         if (!taskListenerRegistered) {
             try {
                 taskManager.registerTaskStackListener(taskListener)
@@ -423,23 +469,25 @@ class GameSidebar(
             }
         }
         scheduleGameTaskRefresh()
-        if (BuildFlags.MAPPER_ENABLED) {
-            mapperController.onGameStart(packageName)
-        }
-        handler.post {
-            if (!::gameBarView.isInitialized) return@post
-            runCatching {
-                dockGameBar()
-                wm.addView(gameBarView, gameBarLayoutParam)
-                gameBarView.visibility = View.INVISIBLE
-                gameBarView.alpha = 0f
-                handler.postDelayed(firstPaint, 500)
-            }
+        if (active) {
+            if (BuildFlags.MAPPER_ENABLED) mapperController.onGameStart(packageName)
+            handler.post(attachGameBar)
         }
     }
 
+    fun setSessionTask(taskId: Int) {
+        if (gamePackage == null || sessionTaskId == taskId) return
+        sessionTaskId = taskId
+        updateGameTaskVisibility()
+    }
+
     fun onGameLeave() {
+        sessionActive = false
         updateFullscreenVisibility(false)
+        handler.removeCallbacks(attachGameBar)
+        handler.removeCallbacks(firstPaint)
+        gameBarView.animate().cancel()
+        updateGestureExclusions()
         gamePackage = null
         handler.removeCallbacks(refreshGameTask)
         if (taskListenerRegistered) {
@@ -456,21 +504,45 @@ class GameSidebar(
         runCatching { wm.removeViewImmediate(gameBarView) }
     }
 
+    fun setSessionActive(active: Boolean) {
+        if (sessionActive == active) {
+            if (active && !gameBarView.isAttachedToWindow) scheduleAttachRetry()
+            return
+        }
+        sessionActive = active
+        handler.removeCallbacks(attachGameBar)
+        handler.removeCallbacks(firstPaint)
+        if (!active) {
+            barReady = false
+            gameBarView.animate().cancel()
+            stopFpsTracking()
+            updateGestureExclusions()
+            setGestureLock(false)
+            if (BuildFlags.MAPPER_ENABLED) mapperController.onGameLeave()
+        } else {
+            if (BuildFlags.MAPPER_ENABLED) gamePackage?.let { mapperController.onGameStart(it) }
+            refreshInGameOptions()
+            handler.post(attachGameBar)
+        }
+        updateGameBarVisibility()
+    }
+
     fun collapseForScreenOff() {
         forceRemovePanel()
         collapseVerticalPill()
     }
 
     fun refreshInGameOptions() {
-        if (gamePackage != null) setGestureLock(appSettings.inGameOptions.current(GameOption.GESTURES) == 1)
+        if (sessionActive && gamePackage != null) setGestureLock(appSettings.inGameOptions.current(GameOption.GESTURES) == 1)
     }
 
     fun setGestureLock(value: Boolean) {
-        isLockedState.value = value
+        val enabled = value && sessionActive && !shouldClose && gamePackage != null
+        isLockedState.value = enabled
         Settings.Secure.putIntForUser(
             context.contentResolver,
             "ax_gaming_gesture_lock",
-            if (value) 1 else 0,
+            if (enabled) 1 else 0,
             sessionUserId
         )
     }
@@ -481,9 +553,10 @@ class GameSidebar(
         updateScreenMetrics()
         forceRemovePanel()
         setPillExpanded(false)
+        if (!sessionActive) return
         if (gameBarView.visibility != View.VISIBLE) {
             handler.removeCallbacks(firstPaint)
-            handler.postDelayed({ firstPaint.run() }, 100)
+            handler.postDelayed(firstPaint, 100)
         } else {
             dockGameBar()
             runCatching { wm.updateViewLayout(gameBarView, gameBarLayoutParam) }
@@ -495,7 +568,7 @@ class GameSidebar(
 
     private fun showPanel(initialGraphExpanded: Boolean = false) {
         updateGameTaskVisibility()
-        if (!gameVisible || shouldClose || gameTaskHidden || panelShowing || screenshotInProgress) return
+        if (!sessionActive || !gameVisible || shouldClose || gameTaskHidden || panelShowing || screenshotInProgress) return
         panelShowing = true
         pillSnapState.value = true
         setPillExpanded(false)
@@ -691,7 +764,7 @@ class GameSidebar(
     }
 
     private fun setPillExpanded(expanded: Boolean) {
-        if (expanded && (!gameVisible || !barReady || shouldClose || panelShowing || gameTaskHidden)) return
+        if (expanded && (!sessionActive || !gameVisible || !barReady || shouldClose || panelShowing || gameTaskHidden)) return
         if (pillExpanded == expanded) return
         handler.removeCallbacks(miniCollapseRunnable)
         handler.removeCallbacks(idleRunnable)
@@ -721,7 +794,7 @@ class GameSidebar(
     }
 
     private fun updateMiniBarLayout() {
-        if (!pillExpanded) return
+        if (!sessionActive || !pillExpanded) return
         val recording = tileRepository.recordingState.value.phase == RecordingPhase.ACTIVE
         gameBarLayoutParam.width = px(MINI_WIDTH_DP)
         gameBarLayoutParam.height = px(if (recording) MINI_RECORDING_HEIGHT_DP else MINI_HEIGHT_DP)
@@ -736,6 +809,10 @@ class GameSidebar(
 
     private fun updateGestureExclusions() {
         if (!::gameBarView.isInitialized) return
+        if (!sessionActive) {
+            gameBarView.systemGestureExclusionRects = emptyList()
+            return
+        }
         val width = gameBarLayoutParam.width.coerceAtLeast(0)
         val height = gameBarLayoutParam.height.coerceAtLeast(0)
         val inset = if (pillExpanded) px(8) else 0
@@ -758,7 +835,7 @@ class GameSidebar(
 
     private fun updateFpsTracking() {
         stopFpsTracking()
-        if (gamePackage != null && !shouldClose && (showFpsState.value || pillExpanded)) {
+        if (sessionActive && gamePackage != null && !shouldClose && (showFpsState.value || pillExpanded)) {
             taskManager?.focusedRootTaskInfo?.taskId?.let {
                 wm.registerTaskFpsCallback(it, Runnable::run, taskFpsCallback)
             }
@@ -784,7 +861,7 @@ class GameSidebar(
     }
 
     private fun initActions() {
-        if (shouldClose) return
+        if (!sessionActive || shouldClose || gamePackage == null) return
         updateGameTaskVisibility()
         barReady = true
         updateGameBarVisibility()
@@ -815,7 +892,7 @@ class GameSidebar(
 
     private fun enterMapperEdit() {
         updateGameTaskVisibility()
-        if (!gameVisible || shouldClose || gameTaskHidden) return
+        if (!sessionActive || !gameVisible || shouldClose || gameTaskHidden) return
         mapperEditing = true
         notifyUiBlocking()
         forceRemovePanel()
@@ -825,6 +902,7 @@ class GameSidebar(
         mapperController.onEditStarted = null
         mapperController.onEditFinished = {
             handler.post {
+                if (!sessionActive) return@post
                 mapperEditing = false
                 notifyUiBlocking()
                 updateGameBarVisibility()
