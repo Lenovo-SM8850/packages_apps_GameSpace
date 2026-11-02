@@ -140,8 +140,8 @@ class AppSettings @Inject constructor(private val context: Context) {
         set(point) = db.edit().putBoolean(KEY_CALL_OVERLAY_ENABLED, point).apply()
 
     var iconIdleAlpha: Int
-        get() = db.getInt(KEY_ICON_IDLE_ALPHA, 25)
-        set(value) = db.edit().putInt(KEY_ICON_IDLE_ALPHA, value).apply()
+        get() = menuOpacity
+        set(value) { menuOpacity = value }
 
     val showStatusAtGameStart: Boolean
         get() = inGameOptions.current(GameOption.START_STATUS) == 1
@@ -200,7 +200,6 @@ class AppSettings @Inject constructor(private val context: Context) {
         const val KEY_FPS_GRAPH_ENABLED = "fps_graph_enabled"
         const val KEY_QUICK_START_APPS = "quick_start_apps"
         const val KEY_CALL_OVERLAY_ENABLED = "call_overlay_enabled"
-        const val KEY_ICON_IDLE_ALPHA = "gamespace_icon_idle_alpha"
         const val KEY_AUTO_DND = "gamespace_auto_dnd"
         const val KEY_WIFI_LOW_LATENCY = "gamespace_wifi_low_latency"
         const val KEY_PULSE_BASS_DISABLE = "gamespace_pulse_bass_haptics_disabled"

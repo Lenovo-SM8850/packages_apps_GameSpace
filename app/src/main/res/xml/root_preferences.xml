@@ -160,11 +160,11 @@
             android:defaultValue="false" />
 
         <com.crdroid.settings.preferences.CustomSeekBarPreference
-            android:key="gamespace_icon_idle_alpha"
+            android:key="gamespace_menu_opacity"
             android:title="@string/icon_idle_opacity_title"
-            android:defaultValue="25"
+            android:defaultValue="100"
             android:max="100"
-            app:min="5"
+            app:min="0"
             app:units="%" />
 
     </PreferenceCategory>
