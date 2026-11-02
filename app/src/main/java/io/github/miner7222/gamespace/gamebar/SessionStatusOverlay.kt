@@ -28,7 +28,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +44,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -218,10 +218,7 @@ class SessionStatusOverlay(
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     pill.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                     pill.setContent {
-                        MaterialExpressiveTheme(
-                            colorScheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context),
-                            motionScheme = MotionScheme.expressive(),
-                        ) {
+                        OverlayTheme(context) {
                             status.value?.let { value ->
                                 val top = with(LocalDensity.current) { geometry.value.y.toDp() }
                                 val overshootRoom = with(LocalDensity.current) {
@@ -367,7 +364,8 @@ private fun StatusPill(status: SessionStartStatus, maxWidth: Dp, maxHeight: Dp,
         motion.animate(visible, reduceMotion || scale == 0f)
         if (visible) entered() else hidden()
     }
-    val surface = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+    val surface = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = overlayPanelAlpha())
+    val border = overlayBorder()
     val iconDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     var measuredWidth by remember { mutableIntStateOf(0) }
     var drag by remember { mutableFloatStateOf(0f) }
@@ -397,6 +395,7 @@ private fun StatusPill(status: SessionStartStatus, maxWidth: Dp, maxHeight: Dp,
             clipPath(path) {
                 drawRect(surface)
                 this@drawWithContent.drawContent()
+                drawPath(path, border.brush, style = Stroke(border.width.toPx()))
             }
         }) {
         Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(gap),
@@ -425,7 +424,7 @@ private fun StatusPill(status: SessionStartStatus, maxWidth: Dp, maxHeight: Dp,
                 }
                 if (count < status.chips.size) {
                     Box(Modifier.requiredHeight(36.dp).requiredWidthIn(min = 36.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()), RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                         Text("+${status.chips.size - count}", style = chipStyle, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                     }
