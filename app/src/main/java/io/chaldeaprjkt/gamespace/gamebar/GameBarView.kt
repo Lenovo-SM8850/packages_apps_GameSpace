@@ -16,8 +16,10 @@
 
 package io.chaldeaprjkt.gamespace.gamebar
 
+import android.graphics.Rect
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,7 +75,16 @@ internal const val MINI_WIDTH_DP = 136
 internal const val MINI_HEIGHT_DP = 128
 internal const val MINI_RECORDING_HEIGHT_DP = 184
 
-internal fun handleWidthDp(showFps: Boolean) = HANDLE_WIDTH_DP + if (showFps) 40 else 0
+internal fun miniWidthDp(showStats: Boolean) =
+    if (showStats) 76 else MINI_WIDTH_DP
+
+internal fun miniDashboardOnly(showStats: Boolean, recording: Boolean) = showStats && !recording
+
+internal fun miniHeightDp(showStats: Boolean, recording: Boolean) = when {
+    miniDashboardOnly(showStats, recording) -> 68
+    recording && !showStats -> MINI_RECORDING_HEIGHT_DP
+    else -> MINI_HEIGHT_DP
+}
 
 @Composable
 fun GameBarView(
@@ -87,12 +99,14 @@ fun GameBarView(
     onStopRecording: () -> Unit,
     pillExpanded: Boolean,
     collapseInstantly: Boolean,
+    anchorY: Int,
     onExpanded: () -> Unit,
     onCollapsed: () -> Unit,
     onInteraction: (pressed: Boolean) -> Unit,
     onDragStart: () -> Pair<Int, Int>,
     onDragUpdate: (Int, Int) -> Unit,
     onDragEnd: (Int, Int) -> Unit,
+    onContentBoundsChanged: (Rect) -> Unit,
 ) {
     val state = rememberMutableSceneTransitionLayoutState(
         initialScene = GameBarScenes.Handle,
@@ -146,7 +160,8 @@ fun GameBarView(
     }
     // Observe without consuming: taps, swipes and held fingers all postpone collapse.
     val currentInteraction by rememberUpdatedState(onInteraction)
-    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+    val currentContentBoundsChanged by rememberUpdatedState(onContentBoundsChanged)
+    Layout(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             currentInteraction(true)
@@ -159,16 +174,29 @@ fun GameBarView(
                 currentInteraction(false)
             }
         }
-    }, contentAlignment = if (dockedOnLeft) Alignment.CenterStart else Alignment.CenterEnd) {
+    }, content = {
         SceneTransitionLayout(state = state, swipeDetector = noSwipe) {
             scene(GameBarScenes.Handle) {
-                EdgeHandle(isLocked, dockedOnLeft, animatedAlpha, showFps, fpsText, onExpanded,
+                EdgeHandle(isLocked, dockedOnLeft, animatedAlpha,
+                    miniDashboardOnly(showFps, recording.phase == RecordingPhase.ACTIVE), onExpanded,
                     Modifier.element(GameBarElements.HandleContent).then(dragModifier))
             }
             scene(GameBarScenes.MiniBar) {
-                MiniBar(fpsText, dockedOnLeft, recording, onShowPanel, onStopRecording, onCollapsed,
+                MiniBar(fpsText, showFps, dockedOnLeft, recording, onShowPanel, onStopRecording, onCollapsed,
                     Modifier.element(GameBarElements.MiniBarContent))
             }
+        }
+    }) { measurables, constraints ->
+        val scene = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val left = if (dockedOnLeft) 0 else constraints.maxWidth - scene.width
+            val top = (anchorY - scene.height / 2).coerceIn(0,
+                (constraints.maxHeight - scene.height).coerceAtLeast(0))
+            scene.place(left, top)
+            // Report the same animated bounds used for placement, even when the window is unchanged.
+            currentContentBoundsChanged(Rect(left.coerceAtLeast(0), top,
+                (left + scene.width).coerceAtMost(constraints.maxWidth),
+                (top + scene.height).coerceAtMost(constraints.maxHeight)))
         }
     }
 }
@@ -178,18 +206,18 @@ private fun EdgeHandle(
     locked: Boolean,
     onLeft: Boolean,
     alpha: Float,
-    showFps: Boolean,
-    fpsText: String,
+    opensDashboard: Boolean,
     onTap: () -> Unit,
     modifier: Modifier,
 ) {
-    val description = stringResource(R.string.gamebar_open_controls)
+    val description = stringResource(if (opensDashboard) R.string.gamebar_open_dashboard else R.string.gamebar_open_controls)
     val lockState = if (locked) stringResource(R.string.dashboard_gesture_on) else null
-    Box(modifier.size(handleWidthDp(showFps).dp, HANDLE_HEIGHT_DP.dp).alpha(alpha)
+    Box(modifier.size(HANDLE_WIDTH_DP.dp, HANDLE_HEIGHT_DP.dp).alpha(alpha)
         .semantics {
             contentDescription = description
             if (lockState != null) stateDescription = lockState
-        }.clickable(role = Role.Button, onClick = onTap)
+        }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+            role = Role.Button, onClickLabel = description, onClick = onTap)
         .padding(horizontal = 4.dp),
         contentAlignment = if (onLeft) Alignment.CenterStart else Alignment.CenterEnd) {
         val shape = RoundedCornerShape(6.dp)
@@ -200,25 +228,13 @@ private fun EdgeHandle(
                 if (locked) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(2.dp)))
         }
-        if (showFps) {
-            Column(Modifier.align(if (onLeft) Alignment.CenterEnd else Alignment.CenterStart)
-                .size(56.dp, 40.dp)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(16.dp))
-                .border(overlayBorder(), RoundedCornerShape(16.dp)),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(fpsText.ifEmpty { "–" }, color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
-                    style = TextStyle(fontFeatureSettings = "tnum"))
-                Text(stringResource(R.string.gamebar_fps_label), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp, lineHeight = 14.sp)
-            }
-        }
     }
 }
 
 @Composable
 private fun MiniBar(
     fpsText: String,
+    showStats: Boolean,
     onLeft: Boolean,
     recording: RecordingState,
     onShowPanel: (Boolean) -> Unit,
@@ -227,8 +243,13 @@ private fun MiniBar(
     modifier: Modifier,
 ) {
     val battery = rememberBatteryInfo()
+    val activeRecording = recording.phase == RecordingPhase.ACTIVE
+    val width by animateDpAsState(miniWidthDp(showStats).dp,
+        animationSpec = tween(180), label = "miniWidth")
+    val height by animateDpAsState(miniHeightDp(showStats, activeRecording).dp,
+        animationSpec = tween(180), label = "miniHeight")
     var swipe by remember { mutableFloatStateOf(0f) }
-    Column(modifier.width(MINI_WIDTH_DP.dp)
+    Column(modifier.requiredSize(width, height)
         .padding(start = if (onLeft) 8.dp else 0.dp, end = if (onLeft) 0.dp else 8.dp)
         .pointerInput(onLeft) {
             val threshold = 32.dp.toPx()
@@ -246,31 +267,48 @@ private fun MiniBar(
         .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = overlayPanelAlpha()), RoundedCornerShape(32.dp))
         .border(overlayBorder(), RoundedCornerShape(32.dp))
         .padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (onLeft) DashboardCell(onLeft) { onShowPanel(false) }
-            ReadoutCell(fpsText.ifEmpty { "–" }, stringResource(R.string.gamebar_fps_label)) { onShowPanel(true) }
-            if (!onLeft) DashboardCell(onLeft) { onShowPanel(false) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ReadoutCell(stringResource(R.string.dashboard_temperature, battery.temperatureC.roundToInt()),
-                stringResource(R.string.gamebar_temperature_label)) { onShowPanel(false) }
-            ReadoutCell(if (battery.level >= 0) "${battery.level}%" else "–",
-                stringResource(R.string.gamebar_battery_label)) { onShowPanel(false) }
+        if (showStats) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                DashboardCell(onLeft) { onShowPanel(false) }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onLeft) DashboardCell(onLeft) { onShowPanel(false) }
+                ReadoutCell(fpsText.ifEmpty { "–" }, stringResource(R.string.gamebar_fps_label)) { onShowPanel(true) }
+                if (!onLeft) DashboardCell(onLeft) { onShowPanel(false) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ReadoutCell(stringResource(R.string.dashboard_temperature, battery.temperatureC.roundToInt()),
+                    stringResource(R.string.gamebar_temperature_label)) { onShowPanel(false) }
+                ReadoutCell(if (battery.level >= 0) "${battery.level}%" else "–",
+                    stringResource(R.string.gamebar_battery_label)) { onShowPanel(false) }
+            }
         }
         if (recording.phase == RecordingPhase.ACTIVE) {
             val elapsed = recording.elapsedMillis?.let {
                 String.format(Locale.getDefault(), "%d:%02d", it / 60000, it / 1000 % 60)
             } ?: stringResource(R.string.dashboard_elapsed_unknown)
             val stop = stringResource(R.string.dashboard_stop_recording)
-            Row(Modifier.fillMaxWidth().height(52.dp)
+            val recordingModifier = (if (showStats) Modifier.size(56.dp).align(Alignment.CenterHorizontally)
+                else Modifier.fillMaxWidth().height(52.dp))
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 26.dp, bottomStart = 26.dp))
                 .background(MaterialTheme.colorScheme.errorContainer)
                 .semantics(mergeDescendants = true) { contentDescription = "$stop, $elapsed" }
-                .clickable(role = Role.Button, onClick = onStopRecording),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                Icon(Icons.Rounded.Stop, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
-                Text(elapsed, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+                .clickable(role = Role.Button, onClick = onStopRecording)
+            if (showStats) {
+                Column(recordingModifier, horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Icon(Icons.Rounded.Stop, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(elapsed, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 11.sp, lineHeight = 14.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+                }
+            } else {
+                Row(recordingModifier, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                    Icon(Icons.Rounded.Stop, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(elapsed, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+                }
             }
         }
     }
