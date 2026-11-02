@@ -55,7 +55,6 @@ import android.view.WindowManager
 import com.android.axion.platform.AxPlatformClient
 import dagger.hilt.android.AndroidEntryPoint
 import com.google.gson.Gson
-import androidx.preference.PreferenceManager
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.AppSettings
 import io.chaldeaprjkt.gamespace.data.GameSession
@@ -93,12 +92,6 @@ class SessionService : Hilt_SessionService() {
     @Inject lateinit var mediaVolume: MediaVolumeController
     @Inject lateinit var aspectRatioTile: GameAspectRatioTile
     @Inject lateinit var gson: Gson
-
-    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == AppSettings.KEY_3SCREENSHOT_DISABLE && gamePackage != null) {
-            ThreeFingerStateService.notifyChanged(this)
-        }
-    }
 
     private var suspended = false
     private enum class SuspensionReason { FRAMEWORK, CALL, SCREEN }
@@ -254,6 +247,18 @@ class SessionService : Hilt_SessionService() {
         }
     }
 
+    private val gestureLockObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            // Suspension clears the request temporarily; retain the choice for resume.
+            if (gamePackage == null || suspended) return
+            val locked = settings.gestureLock
+            if (locked != (appSettings.inGameOptions.current(GameOption.GESTURES) == 1)) {
+                session.setOption(GameOption.GESTURES, if (locked) 1 else 0)
+                sidebar.setGestureLock(locked)
+            }
+        }
+    }
+
     private val statusObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) { publishSessionStatus() }
     }
@@ -262,8 +267,6 @@ class SessionService : Hilt_SessionService() {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "SessionService created")
-        PreferenceManager.getDefaultSharedPreferences(this)
-            .registerOnSharedPreferenceChangeListener(preferenceListener)
         SidebarVisibility.setGame(this, null)
         io.github.miner7222.gamespace.library.SessionRecovery.recoverIfIdle(this)
         contentResolver.registerContentObserver(
@@ -360,6 +363,8 @@ class SessionService : Hilt_SessionService() {
         listOf(SidebarVisibility.HIGH_TOUCH, SidebarVisibility.HIDDEN, "ax_gaming_gesture_lock").forEach { key ->
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, statusObserver, userId)
         }
+        contentResolver.registerContentObserver(Settings.Secure.getUriFor("ax_gaming_gesture_lock"),
+            false, gestureLockObserver, userId)
         optionsObservation = appSettings.inGameOptions.observe { refreshInGameOptions() }
         try {
             taskManager.registerTaskStackListener(taskListener)
@@ -387,6 +392,11 @@ class SessionService : Hilt_SessionService() {
                     suspensionReasons.add(SuspensionReason.FRAMEWORK)
                     suspendGameSession()
                 } else stopGameSession()
+            }
+        } else if (intent?.action == ACTION_GESTURE_LOCK_OFF) {
+            if (matchesSession(intent)) {
+                session.setOption(GameOption.GESTURES, 0)
+                sidebar.setGestureLock(false)
             }
         } else if (intent?.action == ACTION_RESUME) {
             val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME)
@@ -766,8 +776,6 @@ class SessionService : Hilt_SessionService() {
     override fun onDestroy() {
         clearPendingStart()
         Log.d(TAG, "SessionService destroyed")
-        PreferenceManager.getDefaultSharedPreferences(this)
-            .unregisterOnSharedPreferenceChangeListener(preferenceListener)
         if (taskListenerRegistered) {
             runCatching { taskManager.unregisterTaskStackListener(taskListener) }
             taskListenerRegistered = false
@@ -783,6 +791,7 @@ class SessionService : Hilt_SessionService() {
         wifiNetworks.clear()
         contentResolver.unregisterContentObserver(bypassObserver)
         contentResolver.unregisterContentObserver(statusObserver)
+        contentResolver.unregisterContentObserver(gestureLockObserver)
         stopGameSession()
         aspectRatioGesture.release()
         unregisterReceiver(dndReceiver)
@@ -820,6 +829,7 @@ class SessionService : Hilt_SessionService() {
         const val ACTION_SUSPEND = "game_suspend"
         const val ACTION_RESUME = "game_resume"
         const val ACTION_END = "game_end"
+        const val ACTION_GESTURE_LOCK_OFF = "game_gesture_lock_off"
         const val ACTION_VISIBILITY = "game_visibility"
         const val EXTRA_GAME_TASK_ID = "game_task_id"
         const val EXTRA_GAME_PROCESS_ID = "game_process_id"

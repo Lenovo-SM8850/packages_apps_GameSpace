@@ -28,15 +28,9 @@ import android.os.Process
 import android.os.RemoteException
 import android.util.Log
 import dagger.hilt.android.AndroidEntryPoint
-import io.chaldeaprjkt.gamespace.data.AppSettings
-import io.github.miner7222.gamespace.library.GameOption
-import io.github.miner7222.gamespace.library.SessionOptions
-import javax.inject.Inject
 
 @AndroidEntryPoint(Service::class)
 class ThreeFingerStateService : Hilt_ThreeFingerStateService() {
-    @Inject lateinit var appSettings: AppSettings
-
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { msg ->
         if (msg.what == MSG_QUERY) reply(msg.replyTo)
         true
@@ -47,9 +41,8 @@ class ThreeFingerStateService : Hilt_ThreeFingerStateService() {
         val game = SessionService.gamePackage
         val data = Bundle().apply {
             putString(KEY_GAME_PACKAGE, game)
-            putBoolean(KEY_SUPPRESSED, game != null && SessionOptions.isActive(this@ThreeFingerStateService) &&
-                game == SessionOptions.packageName(this@ThreeFingerStateService) &&
-                appSettings.inGameOptions.current(GameOption.SCREENSHOT) == 1)
+            // Gesture lock in the framework now handles the three-finger action.
+            putBoolean(KEY_SUPPRESSED, false)
         }
         try {
             target.send(Message.obtain(null, MSG_STATE).apply { this.data = data })

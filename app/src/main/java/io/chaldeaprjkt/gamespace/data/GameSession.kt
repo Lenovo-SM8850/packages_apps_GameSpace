@@ -25,7 +25,6 @@ import android.media.AudioManager
 import com.google.gson.Gson
 import io.github.miner7222.gamespace.library.SessionOptions
 import io.github.miner7222.gamespace.library.GameOption
-import io.chaldeaprjkt.gamespace.gamebar.ThreeFingerStateService
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
 import javax.inject.Inject
 
@@ -128,7 +127,6 @@ class GameSession @Inject constructor(
                 persistRecovery(orig)
             }
         }
-        ThreeFingerStateService.notifyChanged(context)
         val ringer = options.current(GameOption.RINGER)
         if (ringer != orig.appliedRingerMode) {
             if (ringer != 3) {
@@ -238,7 +236,6 @@ class GameSession @Inject constructor(
         orig.suspended = true
         persistRecovery(orig)
         SessionOptions.setSuspended(context, true)
-        ThreeFingerStateService.notifyChanged(context)
         releaseEffects(orig)
         // Remove GameSpace's runtime interventions while leaving the selected mode in memory.
         GameModeUtils(context).applyRuntimeModeForUser(orig.packageName, 0,

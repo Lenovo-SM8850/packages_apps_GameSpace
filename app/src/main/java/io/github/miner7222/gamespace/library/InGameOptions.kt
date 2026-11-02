@@ -34,9 +34,7 @@ enum class GameOption(val key: String, val title: Int, val summary: Int, val def
         R.array.in_game_calls_entries, R.array.in_game_calls_values),
     RINGER("gamespace_ringer_mode", R.string.ringer_mode_title, 0, 3,
         R.array.ringer_mode_entries, R.array.ringer_mode_values),
-    SCREENSHOT("gamespace_tfgesture_disabled", R.string.three_screenshot_disabled_title,
-        R.string.three_screenshot_disabled_summary, 0),
-    GESTURES("gamespace_lock_gesture", R.string.lock_gesture_title,
+    GESTURES("gamespace_lock_gesture", R.string.tile_gesture_lock,
         R.string.library_gesture_lock_summary, 0),
     TOUCH("gamespace_high_touch_polling_enabled", R.string.library_high_touch_title,
         R.string.library_high_touch_summary, 1),
@@ -65,12 +63,14 @@ class InGameOptions(private val context: Context) {
     } catch (_: RuntimeException) { null }
       catch (_: org.json.JSONException) { null }
 
-    fun global(option: GameOption): Int = if (option == GameOption.BYPASS) {
-        if (preferences.getBoolean(BYPASS_DEFAULT, false)) 1 else 0
-    } else if (option.entries != 0) {
-        preferences.getString(option.key, option.default.toString())?.toIntOrNull()
-            ?.takeIf(option::accepts) ?: option.default
-    } else if (preferences.getBoolean(option.key, option.default == 1)) 1 else 0
+    fun global(option: GameOption): Int {
+        return if (option == GameOption.BYPASS) {
+            if (preferences.getBoolean(BYPASS_DEFAULT, false)) 1 else 0
+        } else if (option.entries != 0) {
+            preferences.getString(option.key, option.default.toString())?.toIntOrNull()
+                ?.takeIf(option::accepts) ?: option.default
+        } else if (preferences.getBoolean(option.key, option.default == 1)) 1 else 0
+    }
 
     fun setBypassDefault(enabled: Boolean) {
         preferences.edit().putBoolean(BYPASS_DEFAULT, enabled).apply()
@@ -100,13 +100,21 @@ class InGameOptions(private val context: Context) {
         // Choosing the current default releases this game's override for that option.
         if (value == global(option)) game.remove(option.key) else game.put(option.key, value)
         if (game.length() == 0) map.remove(packageName) else map.put(packageName, game)
-        Settings.Secure.putStringForUser(resolver, OVERRIDES, map.toString(), userId)
+        val saved = Settings.Secure.putStringForUser(resolver, OVERRIDES, map.toString(), userId)
+        if (saved && option == GameOption.GESTURES && currentPackage() == packageName) {
+            SessionOptions.choose(context, option, value)
+        }
+        saved
     }
 
     fun reset(packageName: String): Boolean = synchronized(lock) {
         val map = readMap() ?: return@synchronized false
         map.remove(packageName)
-        Settings.Secure.putStringForUser(resolver, OVERRIDES, map.toString(), userId)
+        val saved = Settings.Secure.putStringForUser(resolver, OVERRIDES, map.toString(), userId)
+        if (saved && currentPackage() == packageName) {
+            SessionOptions.choose(context, GameOption.GESTURES, global(GameOption.GESTURES))
+        }
+        saved
     }
 
     fun availableOptions(): List<GameOption> = GameOption.entries.filter {
@@ -159,6 +167,8 @@ class InGameOptions(private val context: Context) {
         const val OVERRIDES = "gamespace_in_game_overrides"
         const val BYPASS_DEFAULT = "gamespace_bypass_charge_default"
         private const val LEGACY_BYPASS = "bypass_charge_games"
+        private const val LEGACY_THREE_FINGER = "gamespace_tfgesture_disabled"
+        private const val GESTURE_LOCK_MIGRATED = "gamespace_gesture_lock_migrated"
         private val lock = Any()
     }
 }
