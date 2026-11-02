@@ -45,10 +45,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
@@ -59,11 +56,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.miner7222.gamespace.gamebar.MediaVolumeController
-import io.github.miner7222.gamespace.gamebar.LocalOverlayFade
 import io.github.miner7222.gamespace.gamebar.OverlayTheme
 import io.github.miner7222.gamespace.gamebar.RecordingPhase
 import io.github.miner7222.gamespace.gamebar.StatsOverlay
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import com.android.axion.compose.lifecycle.repeatWhenAttached
@@ -621,6 +620,10 @@ class GameSidebar(
 
         panelLayoutParam.flags = panelLayoutParam.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         panelLayoutParam.alpha = 1f
+        // The window opens at its final place; moving it afterwards shows as a resize from the left.
+        val density = Density(context)
+        updatePanelWindow(density, panelGeometry(density, context.resources.configuration, false,
+            getQuickStartApps(context).isNotEmpty()))
         val pv = createPanelView(initialGraphExpanded)
         panelView = pv
 
@@ -685,6 +688,35 @@ class GameSidebar(
 
     private fun createPanelView(initialGraphExpanded: Boolean): ComposeView {
         return ComposeView(context).apply {
+            val touchRegion = ViewTreeObserver.OnComputeInternalInsetsListener { info ->
+                // Keep outside-tap dismissal without allocating a full-display surface or taking focus.
+                val location = IntArray(2)
+                getLocationOnScreen(location)
+                val bounds = wm.maximumWindowMetrics.bounds
+                info.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION)
+                info.touchableRegion.set(-location[0], -location[1],
+                    bounds.width() - location[0], bounds.height() - location[1])
+            }
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) {
+                    view.viewTreeObserver.addOnComputeInternalInsetsListener(touchRegion)
+                }
+                override fun onViewDetachedFromWindow(view: View) {
+                    view.viewTreeObserver.takeIf { it.isAlive }?.removeOnComputeInternalInsetsListener(touchRegion)
+                }
+            })
+            var outsideGesture = false
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    outsideGesture = event.x < 0 || event.y < 0 || event.x >= width || event.y >= height
+                    if (outsideGesture) requestDismissPanel()
+                }
+                val consumed = outsideGesture
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    outsideGesture = false
+                }
+                consumed
+            }
             repeatWhenAttached {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -710,7 +742,7 @@ class GameSidebar(
         val slideSign = if (circleOnLeft) -1f else 1f
 
         val slideOffset by animateFloatAsState(
-            targetValue = if (show) 0f else slideSign * 400f,
+            targetValue = if (show) 0f else slideSign * PANEL_SLIDE_PX,
             animationSpec = tween(
                 durationMillis = if (show) 350 else 250,
                 easing = if (show) FastOutSlowInEasing else FastOutLinearInEasing,
@@ -721,13 +753,11 @@ class GameSidebar(
             },
         )
 
-        val panelAlphaState = animateFloatAsState(
+        val panelAlpha by animateFloatAsState(
             targetValue = if (show) 1f else 0f,
             animationSpec = tween(if (show) 280 else 180),
             label = "panel_alpha",
         )
-        val panelAlpha by panelAlphaState
-        val panelFade = remember { { panelAlphaState.value } }
 
         val panelScale by animateFloatAsState(
             targetValue = if (show) 1f else 0.88f,
@@ -740,45 +770,25 @@ class GameSidebar(
 
         val density = LocalDensity.current
         val configuration = LocalConfiguration.current
-        val metrics = wm.maximumWindowMetrics
-        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
-            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-        val safeLeft = with(density) { insets.left.toDp() }
-        val safeTop = with(density) { insets.top.toDp() }
-        val safeWidth = with(density) { (metrics.bounds.width() - insets.left - insets.right).coerceAtLeast(0).toDp() }
-        val safeHeightDp = with(density) { (metrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(0).toDp() }
-        val tablet = configuration.smallestScreenWidthDp >= 600
-        val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val phonePortrait = !tablet && !landscape
-        val width = minOf(if (tablet) { if (landscape) 420.dp else 400.dp }
-            else if (landscape) 340.dp else safeWidth, (safeWidth - 24.dp).coerceAtLeast(0.dp))
         var editingPanel by remember { mutableStateOf(false) }
-        val primaryRows = (minOf(8, tileRepository.tiles.size) + 3) / 4
-        val portraitContentHeight = 249.dp + 72.dp * primaryRows + 8.dp * (primaryRows - 1).coerceAtLeast(0) +
-            (if (tileRepository.tiles.size > 8) 55.dp else 0.dp) + (if (apps.isNotEmpty()) 62.dp else 0.dp) + 12.dp
-        val height = when {
-            phonePortrait && editingPanel -> (safeHeightDp - 72.dp).coerceAtLeast(0.dp)
-            phonePortrait -> minOf(portraitContentHeight, (safeHeightDp - 24.dp).coerceAtLeast(0.dp))
-            !tablet -> (safeHeightDp - 24.dp).coerceAtLeast(0.dp)
-            else -> minOf(640.dp, (safeHeightDp - 32.dp).coerceAtLeast(0.dp))
-        }
-        // Full-height phone landscapes leave 12dp above/below; other edge panels use 16dp.
-        val margin = minOf(16.dp, ((safeHeightDp - height) / 2).coerceAtLeast(0.dp))
-        val anchor = with(density) { handleCenterY.toDp() }
-        val top = if (phonePortrait) safeTop + safeHeightDp - height - 12.dp
-            else (anchor - height / 2).coerceIn(safeTop + margin,
-                (safeTop + safeHeightDp - height - margin).coerceAtLeast(safeTop + margin))
-        val left = if (phonePortrait || circleOnLeft) safeLeft + 12.dp
-            else safeLeft + safeWidth - width - 12.dp
+        val geometry = panelGeometry(density, configuration, editingPanel, apps.isNotEmpty())
+        val (left, top, width, height, anchor) = geometry
         val transformOriginX = if (circleOnLeft) 0f else 1f
         val transformOriginY = if (height > 0.dp) ((anchor - top) / height).coerceIn(0f, 1f) else 0.5f
         var swipe by remember { mutableFloatStateOf(0f) }
         val threshold = with(density) { 48.dp.toPx() }
         val packageName = gamePackage ?: return
+        val panelLeft = with(density) { left.coerceAtLeast(0.dp).roundToPx() }
+        val windowLeft = panelWindowLeft(panelLeft)
+        SideEffect {
+            if (updatePanelWindow(density, geometry)) {
+                panelView?.takeIf { it.isAttachedToWindow }?.let { wm.updateViewLayout(it, panelLayoutParam) }
+            }
+        }
         Box(Modifier.fillMaxSize().clickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null,
         ) { if (!dismissing) requestDismissPanel() }) {
-            Box(Modifier.offset(left.coerceAtLeast(0.dp), top.coerceAtLeast(0.dp))
+            Box(Modifier.offset { IntOffset(panelLeft - windowLeft, 0) }.width(width).height(height)
                 .graphicsLayer {
                     translationX = slideOffset
                     alpha = panelAlpha
@@ -792,13 +802,11 @@ class GameSidebar(
                     }, onHorizontalDrag = { change, amount -> swipe += amount; change.consume() })
                 }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
-                CompositionLocalProvider(LocalOverlayFade provides panelFade) {
-                    GamePanelCard(interactor = brightnessInteractor, fpsInteractor = fpsInteractor, apps = apps,
-                        gameModeUtils = gameModeUtils, systemSettings = settings, tileRepository = tileRepository,
-                        mediaVolume = mediaVolume, gamePackage = packageName,
-                        onDismiss = { forceRemovePanel() }, panelWidth = width, maxHeight = height,
-                        onEditingChanged = { editingPanel = it }, initialGraphExpanded = initialGraphExpanded)
-                }
+                GamePanelCard(interactor = brightnessInteractor, fpsInteractor = fpsInteractor, apps = apps,
+                    gameModeUtils = gameModeUtils, systemSettings = settings, tileRepository = tileRepository,
+                    mediaVolume = mediaVolume, gamePackage = packageName,
+                    onDismiss = { forceRemovePanel() }, panelWidth = width, maxHeight = height,
+                    onEditingChanged = { editingPanel = it }, initialGraphExpanded = initialGraphExpanded)
             }
         }
     }
@@ -973,6 +981,71 @@ class GameSidebar(
         gravity = Gravity.TOP or Gravity.END
     }
 
+    private data class PanelGeometry(val left: Dp, val top: Dp, val width: Dp, val height: Dp,
+        val anchor: Dp)
+
+    private fun panelGeometry(density: Density, configuration: Configuration, editing: Boolean,
+        hasApps: Boolean): PanelGeometry {
+        val metrics = wm.maximumWindowMetrics
+        val tablet = configuration.smallestScreenWidthDp >= 600
+        val insets = if (tablet) {
+            android.graphics.Insets.max(
+                metrics.windowInsets.getInsets(android.view.WindowInsets.Type.systemBars()),
+                metrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.displayCutout()))
+        } else {
+            metrics.windowInsets.getInsetsIgnoringVisibility(
+                android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        }
+        val safeLeft = with(density) { insets.left.toDp() }
+        val safeTop = with(density) { insets.top.toDp() }
+        val safeWidth = with(density) { (metrics.bounds.width() - insets.left - insets.right).coerceAtLeast(0).toDp() }
+        val safeHeightDp = with(density) { (metrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(0).toDp() }
+        val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val phonePortrait = !tablet && !landscape
+        val width = minOf(if (tablet) { if (landscape) 420.dp else 400.dp }
+            else if (landscape) 340.dp else safeWidth, (safeWidth - 24.dp).coerceAtLeast(0.dp))
+        val primaryRows = (minOf(8, tileRepository.tiles.size) + 3) / 4
+        val portraitContentHeight = 249.dp + 72.dp * primaryRows + 8.dp * (primaryRows - 1).coerceAtLeast(0) +
+            (if (tileRepository.tiles.size > 8) 55.dp else 0.dp) + (if (hasApps) 62.dp else 0.dp) + 12.dp
+        val height = when {
+            phonePortrait && editing -> (safeHeightDp - 72.dp).coerceAtLeast(0.dp)
+            phonePortrait -> minOf(portraitContentHeight, (safeHeightDp - 24.dp).coerceAtLeast(0.dp))
+            !tablet -> (safeHeightDp - 24.dp).coerceAtLeast(0.dp)
+            else -> minOf(640.dp, (safeHeightDp - 32.dp).coerceAtLeast(0.dp))
+        }
+        // Full-height phone landscapes leave 12dp above/below; other edge panels use 16dp.
+        val margin = minOf(16.dp, ((safeHeightDp - height) / 2).coerceAtLeast(0.dp))
+        val anchor = with(density) { handleCenterY.toDp() }
+        val top = if (phonePortrait) safeTop + safeHeightDp - height - 12.dp
+            else (anchor - height / 2).coerceIn(safeTop + margin,
+                (safeTop + safeHeightDp - height - margin).coerceAtLeast(safeTop + margin))
+        val left = if (phonePortrait || circleOnLeft) safeLeft + 12.dp
+            else safeLeft + safeWidth - width - 12.dp
+        return PanelGeometry(left, top, width, height, anchor)
+    }
+
+    private fun panelWindowLeft(panelLeft: Int): Int =
+        if (circleOnLeft) (panelLeft - PANEL_SLIDE_PX).coerceAtLeast(0) else panelLeft
+
+    /** Includes only the slide's visible sweep, keeping the panel at its screen position. */
+    private fun updatePanelWindow(density: Density, geometry: PanelGeometry): Boolean {
+        val panelLeft = with(density) { geometry.left.coerceAtLeast(0.dp).roundToPx() }
+        val panelTop = with(density) { geometry.top.coerceAtLeast(0.dp).roundToPx() }
+        val panelWidth = with(density) { geometry.width.roundToPx().coerceAtLeast(1) }
+        val panelHeight = with(density) { geometry.height.roundToPx().coerceAtLeast(1) }
+        val windowLeft = panelWindowLeft(panelLeft)
+        val windowRight = if (circleOnLeft) panelLeft + panelWidth else
+            (panelLeft + panelWidth + PANEL_SLIDE_PX).coerceAtMost(wm.maximumWindowMetrics.bounds.width())
+        val windowWidth = (windowRight - windowLeft).coerceAtLeast(1)
+        if (panelLayoutParam.x == windowLeft && panelLayoutParam.y == panelTop &&
+            panelLayoutParam.width == windowWidth && panelLayoutParam.height == panelHeight) return false
+        panelLayoutParam.x = windowLeft
+        panelLayoutParam.y = panelTop
+        panelLayoutParam.width = windowWidth
+        panelLayoutParam.height = panelHeight
+        return true
+    }
+
     private fun createPanelLayoutParam() = WindowManager.LayoutParams(
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -980,13 +1053,15 @@ class GameSidebar(
         PixelFormat.TRANSLUCENT
     ).apply {
         setFitInsetsTypes(0)
-        width = WindowManager.LayoutParams.MATCH_PARENT
-        height = WindowManager.LayoutParams.MATCH_PARENT
+        width = 1
+        height = 1
+        gravity = Gravity.TOP or Gravity.LEFT
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         preferMinimalPostProcessing = true
     }
 
     companion object {
+        private const val PANEL_SLIDE_PX = 400
         private const val IDLE_TIMEOUT_MS = 3000L
         private const val MINI_TIMEOUT_MS = 4000L
         private const val TASK_RECHECK_DELAY_MS = 500L
