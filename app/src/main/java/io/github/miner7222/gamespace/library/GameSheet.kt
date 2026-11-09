@@ -187,7 +187,8 @@ private fun GameSheetContent(game: LibraryGame, state: LibraryState, library: Li
                 onClick = { tuningIntent?.let { context.startActivity(it) } })
         }
         rows.add { shape ->
-            val count = snapshot.changed.size
+            // Touch sensitivity is stored apart from the options and counts as one.
+            val count = snapshot.changed.size + if (snapshot.touchChanged) 1 else 0
             SheetRow(stringResource(R.string.in_game_preferences_title),
                 if (count == 0) stringResource(R.string.library_options_defaults)
                 else androidx.compose.ui.res.pluralStringResource(R.plurals.library_options_count, count, count),
