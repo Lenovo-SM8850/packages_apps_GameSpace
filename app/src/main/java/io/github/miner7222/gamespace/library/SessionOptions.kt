@@ -47,6 +47,8 @@ object SessionOptions {
 
     fun value(context: Context, option: GameOption): Int {
         val state = states[context.userId]
+        // Global-only options never take a session value; the global choice is authoritative.
+        if (option.globalOnly) return InGameOptions(context).global(option)
         return state?.choices?.get(option) ?: InGameOptions(context).effective(state?.packageName, option)
     }
 
@@ -57,6 +59,20 @@ object SessionOptions {
         if (option == GameOption.BRIGHTNESS) state.autoBrightness = null
         notify(context)
         return true
+    }
+
+    /** Drops the panel's choices for [options], so the saved values apply again. */
+    fun release(context: Context, options: Collection<GameOption>) {
+        val state = states[context.userId] ?: return
+        var changed = state.choices.keys.removeAll(options.toSet())
+        // The brightness slider and its automatic mode are kept beside the option's value.
+        if (GameOption.BRIGHTNESS in options && (state.autoBrightness != null || state.brightness != null)) {
+            state.autoBrightness = null
+            state.brightness = null
+            changed = true
+        }
+        if (!changed) return
+        notify(context)
     }
 
     fun hasChoice(context: Context, option: GameOption): Boolean =
