@@ -94,10 +94,12 @@ internal fun TouchRows(packageName: String?, gestureRow: (@Composable (Shape) ->
                     TouchSensitivitySettings.KEY_TAP, next)
             }
         }
-        SliderRow(stringResource(R.string.touch_sensitivity_move), "${(6 - move) * 25}%",
-            ((6 - move) * 25).toFloat(), 0f..100f, 3, groupedShape(2, rowCount),
+        val moveProgress = TouchSensitivitySettings.moveProgress(context, move)
+        SliderRow(stringResource(R.string.touch_sensitivity_move), "$moveProgress%",
+            moveProgress.toFloat(), 0f..100f, TouchSensitivitySettings.moveSteps(context),
+            groupedShape(2, rowCount),
             changed = changed(TouchSensitivitySettings.KEY_MOVE)) { position ->
-            val next = 6 - position.roundToInt().coerceIn(0, 100) / 25
+            val next = TouchSensitivitySettings.moveFromProgress(context, position.roundToInt())
             if (next != move) {
                 move = next
                 TouchSensitivitySettings.setValue(context, packageName,

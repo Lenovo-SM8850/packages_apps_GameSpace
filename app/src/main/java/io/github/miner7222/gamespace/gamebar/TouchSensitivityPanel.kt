@@ -70,9 +70,10 @@ fun BoxScope.TouchSensitivitySheet(onDismiss: () -> Unit) {
             TouchSensitivitySettings.setValue(context, packageName,
                 TouchSensitivitySettings.KEY_TAP, tap)
         }
-        SensitivitySlider(context.getString(R.string.touch_sensitivity_move), "${(6 - move) * 25}%",
-            0f..100f, 3, ((6 - move) * 25).toFloat()) {
-            move = 6 - it.coerceIn(0, 100) / 25
+        val moveProgress = TouchSensitivitySettings.moveProgress(context, move)
+        SensitivitySlider(context.getString(R.string.touch_sensitivity_move), "$moveProgress%",
+            0f..100f, TouchSensitivitySettings.moveSteps(context), moveProgress.toFloat()) {
+            move = TouchSensitivitySettings.moveFromProgress(context, it)
             TouchSensitivitySettings.setValue(context, packageName,
                 TouchSensitivitySettings.KEY_MOVE, move)
         }

@@ -12,6 +12,8 @@ object TouchSensitivitySettings {
     const val KEY_HIGH_POLLING = "touch_sensitivity_high_polling"
     const val KEY_TAP = "touch_sensitivity_tap"
     const val KEY_MOVE = "touch_sensitivity_move"
+    private const val KEY_MOVE_MIN = "touch_sensitivity_move_min"
+    private const val MAX_MOVE = 6
     const val KEY_EDGE = "touch_sensitivity_edge"
     const val KEY_PEN_INPUT = "game_pen_input"
     const val OVERRIDES = "gamespace_touch_overrides"
@@ -42,14 +44,29 @@ object TouchSensitivitySettings {
         write(context, KEY_TAP, value.coerceIn(1, 21))
     }
 
+    /** Lowest move value the panel tells apart; the touch service publishes it. */
+    fun moveMin(context: Context): Int =
+        Settings.Global.getInt(context.contentResolver, KEY_MOVE_MIN, 2).coerceIn(2, MAX_MOVE - 1)
+
     fun move(context: Context): Int =
-        read(context, KEY_MOVE, DEFAULT_MOVE).coerceIn(2, 6)
+        read(context, KEY_MOVE, DEFAULT_MOVE).coerceIn(moveMin(context), MAX_MOVE)
+
+    /** Slider steps between the two ends. */
+    fun moveSteps(context: Context): Int = MAX_MOVE - moveMin(context) - 1
 
     /** 0..100 slider position; higher means more sensitive. */
-    fun moveProgress(context: Context): Int = (6 - move(context)) * 25
+    fun moveProgress(context: Context, move: Int): Int {
+        val min = moveMin(context)
+        return (MAX_MOVE - move.coerceIn(min, MAX_MOVE)) * 100 / (MAX_MOVE - min)
+    }
+
+    fun moveFromProgress(context: Context, progress: Int): Int {
+        val span = MAX_MOVE - moveMin(context)
+        return MAX_MOVE - (progress.coerceIn(0, 100) * span + 50) / 100
+    }
 
     fun setMove(context: Context, value: Int) {
-        write(context, KEY_MOVE, value.coerceIn(2, 6))
+        write(context, KEY_MOVE, value.coerceIn(moveMin(context), MAX_MOVE))
     }
 
     fun edge(context: Context): Int =
@@ -71,7 +88,7 @@ object TouchSensitivitySettings {
         val stored = packageName?.let { pkg ->
             readOverrides(context).optJSONObject(pkg)?.takeIf { it.has(key) }?.optInt(key)
         }
-        coerce(key, stored ?: defaultValue(context, key))
+        coerce(context, key, stored ?: defaultValue(context, key))
     }
 
     /** True when this game has a value of its own for the key. */
@@ -95,8 +112,8 @@ object TouchSensitivitySettings {
     /** Default currently shown when no running game overrides the key. */
     fun defaultValue(context: Context, key: String): Int = synchronized(lock) {
         val stored = readDefaults(context)
-        if (stored != null && stored.has(key)) coerce(key, stored.optInt(key))
-        else read(context, key, defaultFor(key))
+        if (stored != null && stored.has(key)) coerce(context, key, stored.optInt(key))
+        else coerce(context, key, read(context, key, defaultFor(key)))
     }
 
     /** Capture the live values before the first override of a session changes them. */
@@ -122,7 +139,7 @@ object TouchSensitivitySettings {
         synchronized(lock) {
             val game = readOverrides(context).optJSONObject(packageName) ?: return
             keys.forEach { key ->
-                if (game.has(key)) write(context, key, coerce(key, game.optInt(key)))
+                if (game.has(key)) write(context, key, coerce(context, key, game.optInt(key)))
             }
         }
     }
@@ -131,7 +148,7 @@ object TouchSensitivitySettings {
     fun restoreDefaults(context: Context): Boolean = synchronized(lock) {
         val defaults = readDefaults(context) ?: return@synchronized false
         keys.forEach { key ->
-            if (defaults.has(key)) write(context, key, coerce(key, defaults.optInt(key)))
+            if (defaults.has(key)) write(context, key, coerce(context, key, defaults.optInt(key)))
         }
         Settings.Secure.putStringForUser(context.contentResolver, DEFAULTS, null, context.userId)
         true
@@ -146,7 +163,7 @@ object TouchSensitivitySettings {
             if (!applyLive) return
             val defaults = readDefaults(context)
             keys.forEach { key ->
-                val value = if (defaults != null && defaults.has(key)) coerce(key, defaults.optInt(key))
+                val value = if (defaults != null && defaults.has(key)) coerce(context, key, defaults.optInt(key))
                     else read(context, key, defaultFor(key))
                 write(context, key, value)
             }
@@ -154,7 +171,7 @@ object TouchSensitivitySettings {
     }
 
     private fun setDefaultValue(context: Context, key: String, raw: Int) {
-        val value = coerce(key, raw)
+        val value = coerce(context, key, raw)
         synchronized(lock) {
             if (liveOverrideApplied(context, key)) ensureDefaults(context)
             val defaults = readDefaults(context)
@@ -169,7 +186,7 @@ object TouchSensitivitySettings {
 
     private fun setOverrideValue(context: Context, packageName: String, key: String, raw: Int,
         applyLive: Boolean) {
-        val value = coerce(key, raw)
+        val value = coerce(context, key, raw)
         synchronized(lock) {
             if (applyLive) ensureDefaults(context)
             val default = defaultValue(context, key)
@@ -218,10 +235,10 @@ object TouchSensitivitySettings {
         else -> 0
     }
 
-    private fun coerce(key: String, value: Int): Int = when (key) {
+    private fun coerce(context: Context, key: String, value: Int): Int = when (key) {
         KEY_HIGH_POLLING, KEY_PEN_INPUT -> if (value == 1) 1 else 0
         KEY_TAP -> value.coerceIn(1, 21)
-        KEY_MOVE -> value.coerceIn(2, 6)
+        KEY_MOVE -> value.coerceIn(moveMin(context), MAX_MOVE)
         KEY_EDGE -> value.coerceIn(0, 3)
         else -> value
     }
