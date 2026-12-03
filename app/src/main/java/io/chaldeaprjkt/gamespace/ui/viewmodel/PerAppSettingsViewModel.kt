@@ -25,6 +25,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.*
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import javax.inject.Inject
 
 @HiltViewModel
@@ -82,9 +84,10 @@ class PerAppSettingsViewModel @Inject constructor(
         angleDriverChoice = gameModeUtils.getAngleDriverChoice(pkg)
     }
 
-    fun updatePreferredMode(mode: Int) {
-        preferredMode = mode
-        gameModeUtils.setGameModeFor(packageName, systemSettings, mode)
+    suspend fun updatePreferredMode(mode: Int) {
+        val pkg = packageName
+        if (gameModeUtils.setGameModeFor(pkg, mode) != Result.OK) GameStateOwner.showFailure(context)
+        if (packageName == pkg) preferredMode = systemSettings.userGames.firstOrNull { it.packageName == pkg }?.mode ?: 1
     }
 
     val angleDriverOptions = listOf(
@@ -98,10 +101,13 @@ class PerAppSettingsViewModel @Inject constructor(
         gameModeUtils.setAngleDriverChoice(packageName, choice)
     }
 
-    fun unregisterGame() {
-        gameModeUtils.setAngleDriverChoice(packageName, GameModeUtils.DRIVER_CHOICE_DEFAULT)
-        val games = systemSettings.userGames.toMutableList()
-        games.removeIf { it.packageName == packageName }
-        systemSettings.userGames = games
+    suspend fun unregisterGame(): Boolean {
+        val pkg = packageName
+        if (systemSettings.removeGame(pkg) != Result.OK) {
+            GameStateOwner.showFailure(context)
+            return false
+        }
+        gameModeUtils.setAngleDriverChoice(pkg, GameModeUtils.DRIVER_CHOICE_DEFAULT)
+        return true
     }
 }

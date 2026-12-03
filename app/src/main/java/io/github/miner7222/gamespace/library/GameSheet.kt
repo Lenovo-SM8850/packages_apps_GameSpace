@@ -58,6 +58,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.ui.viewmodel.PerAppSettingsViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Additional per-game rows are inserted after the in-game options and before Home visibility. */
@@ -134,6 +135,7 @@ private fun GameSheetContent(game: LibraryGame, state: LibraryState, library: Li
     }
     val context = LocalContext.current
     val options = remember(context) { InGameOptions(context) }
+    val scope = rememberCoroutineScope()
     val snapshot = rememberGameOptions(options, game.packageName)
     val effectiveMode = snapshot.runtimeMode ?: model.preferredMode
     val tuningIntent = remember(context, game.packageName, resumeGeneration) {
@@ -167,8 +169,10 @@ private fun GameSheetContent(game: LibraryGame, state: LibraryState, library: Li
             style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
         PreferredModeGroup(model, Modifier.bringIntoViewRequester(modePosition)
             .onGloballyPositioned { modePlaced = true }.focusRequester(modeFocus).focusable()) { mode ->
-            model.updatePreferredMode(mode)
-            library.refresh()
+            scope.launch {
+                model.updatePreferredMode(mode)
+                library.refresh()
+            }
         }
         when (model.preferredMode) {
             0 -> R.string.game_mode_none_summary

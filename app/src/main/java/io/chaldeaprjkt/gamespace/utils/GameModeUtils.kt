@@ -23,39 +23,61 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.IDeviceIdleController
+import android.os.Bundle
 import android.os.RemoteException
 import android.os.ServiceManager
+import android.os.UserHandle
 import android.provider.Settings
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.GameConfig
-import io.chaldeaprjkt.gamespace.data.SystemSettings
 import io.chaldeaprjkt.gamespace.data.UserGame
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Command
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.LegacyServiceUnavailable
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
+import io.github.miner7222.gamespace.GameGppChoices
+import io.github.miner7222.gamespace.GppModeRules
+import io.github.miner7222.gamespace.library.ModePreferences
+import io.github.miner7222.gamespace.library.SessionOptions
 import javax.inject.Inject
 import kotlin.math.abs
 
 class GameModeUtils @Inject constructor(private val context: Context) {
 
-    private var manager: GameManager? = null
     var activeGame: UserGame? = null
 
-    fun bind(manager: GameManager) {
-        this.manager = manager
-    }
-
-    fun unbind() {
-        manager = null
-    }
-
-    fun setIntervention(packageName: String, modeData: List<GameConfig>? = null) {
-        setInterventionForUser(packageName, modeData, context.userId)
-    }
+    internal suspend fun setIntervention(packageName: String, modeData: List<GameConfig>): Result =
+        GameStateOwner.ordered(context.userId) {
+            GameStateOwner.awaitWrite { setInterventionForUser(packageName, modeData, context.userId) }
+        }
 
     internal fun setInterventionForUser(
         packageName: String, modeData: List<GameConfig>?, userId: Int
-    ): Boolean = withModeLock {
+    ): Result = GameStateOwner.writeResult {
+        val commands = when {
+            modeData != null -> modeData.map { interventionCommand(it.mode, it.downscaleFactor) }
+            managedModes(packageName, userId).isEmpty() -> listOf(interventionCommand(-1, null))
+            else -> (1..3).map { interventionCommand(it, null) }
+        }
+        val result = GameStateOwner.execute(context, userId, packageName, commands) {
+            setInterventionLegacy(packageName, modeData, userId)
+        }
+        if (result == Result.OK && modeData == null) setAngleDriverChoice(packageName, DRIVER_CHOICE_DEFAULT)
+        result
+    }
+
+    private fun defaultInterventions(): List<Command> =
+        GameConfig.ModeBuilder.build().map { interventionCommand(it.mode, it.downscaleFactor) }
+
+    private fun interventionCommand(mode: Int, scale: Float?) =
+        Command("gpp_set_intervention", Bundle().apply {
+            putInt("mode", mode)
+            if (scale != null) putFloat("scale", scale)
+        })
+
+    private fun setInterventionLegacy(packageName: String, modeData: List<GameConfig>?, userId: Int): Boolean = try {
         val service = IGameManagerService.Stub.asInterface(
             ServiceManager.getService(Context.GAME_SERVICE)
-        ) ?: return@withModeLock false
+        ) ?: throw LegacyServiceUnavailable()
         if (modeData == null) {
             val managed = managedModes(packageName, userId)
             if (managed.isEmpty()) {
@@ -70,7 +92,6 @@ class GameModeUtils @Inject constructor(private val context: Context) {
             if (service.getGameMode(packageName, userId) != GameManager.GAME_MODE_STANDARD) {
                 service.setGameMode(packageName, GameManager.GAME_MODE_STANDARD, userId)
             }
-            setAngleDriverChoice(packageName, DRIVER_CHOICE_DEFAULT)
         } else {
             // GameTuning owns the display values of the profiles it has tuned; writing the
             // built-in defaults over them would drop a preset at every session start.
@@ -96,11 +117,13 @@ class GameModeUtils @Inject constructor(private val context: Context) {
             }
         }
         true
+    } catch (e: RemoteException) {
+        throw LegacyServiceUnavailable(e)
     }
 
     /** Profiles the tuning app has a preset for; empty when it is absent or cannot answer. */
     private fun managedModes(packageName: String, userId: Int): Set<Int> = try {
-        val uri = Uri.Builder().scheme("content").authority(TUNING_AUTHORITY)
+        val uri = Uri.Builder().scheme("content").authority(GameStateOwner.AUTHORITY)
             .appendPath(TUNING_MANAGED)
             .appendQueryParameter("package", packageName)
             .appendQueryParameter("user", userId.toString())
@@ -115,54 +138,114 @@ class GameModeUtils @Inject constructor(private val context: Context) {
         emptySet()
     }
 
-    fun setActiveGameMode(systemSettings: SystemSettings, mode: Int) {
-        val packageName = activeGame?.packageName ?: return
-        activeGame = setGameModeFor(packageName, systemSettings, mode)
+    internal suspend fun setGameModeFor(packageName: String, mode: Int, userId: Int = context.userId): Result =
+        GameStateOwner.ordered(userId) {
+            require(mode in 0..3)
+            val applyRuntime = SessionOptions.packageName(context) != packageName || SessionOptions.isActive(context)
+            val result = GameStateOwner.awaitWrite {
+                val saved = GameStateOwner.execute(context, userId, packageName, "gpp_set_mode", Bundle().apply {
+                    putString("operation", "save")
+                    putInt("mode", mode)
+                    putBoolean("applyRuntime", applyRuntime)
+                }) {
+                    val userContext = if (userId == context.userId) context
+                        else context.createContextAsUser(UserHandle.of(userId), 0)
+                    (GppModeRules.keepFeatures(mode) || GameGppChoices.clearLegacy(context, packageName, userId)) &&
+                        ModePreferences.writeLegacy(userContext, packageName, mode) &&
+                        (!applyRuntime || applyRuntimeLegacy(packageName, mode, userId))
+                }
+                if (saved == Result.OK && applyRuntime && mode == 0) {
+                    setAngleDriverChoice(packageName, DRIVER_CHOICE_DEFAULT)
+                }
+                saved
+            }
+            SessionOptions.modeChanged(context, packageName)
+            result
+        }
+
+    internal fun setChoice(
+        packageName: String, userId: Int, key: String, value: Int, effectiveMode: Int,
+        applyRuntime: Boolean, hasSession: Boolean,
+    ): Result {
+        val method = if (key == GameGppChoices.SUPER_RESOLUTION) "gpp_set_sr" else "gpp_set_fi"
+        return GameStateOwner.execute(context, userId, packageName, method, Bundle().apply {
+            putInt("value", value)
+            putInt("effectiveMode", effectiveMode)
+            putBoolean("applyRuntime", applyRuntime)
+        }) {
+            val userContext = if (userId == context.userId) context
+                else context.createContextAsUser(UserHandle.of(userId), 0)
+            val promoted = GppModeRules.modeForChoice(effectiveMode, value)
+            (promoted == effectiveMode || (hasSession &&
+                ModePreferences.writeLegacy(userContext, packageName, promoted) &&
+                (!applyRuntime || applyRuntimeLegacy(packageName, promoted, userId)))) &&
+                GameGppChoices.writeLegacy(context, userId, packageName, key, value) &&
+                GameGppChoices.resetTargetLegacy(context, userId, packageName)
+        }
     }
 
-    fun setGameModeFor(packageName: String, systemSettings: SystemSettings, mode: Int): UserGame = withModeLock {
-        require(mode in 0..3)
-        if (!io.github.miner7222.gamespace.GppModeRules.keepFeatures(mode)) {
-            // A library change belongs to this user's profile, not to whichever user shows the game.
-            check(io.github.miner7222.gamespace.GameGppChoices.clear(context, packageName, context.userId))
-        }
-        io.github.miner7222.gamespace.library.SessionOptions.saveMode(context, packageName, mode)
-        val runtimeMode = if (io.github.miner7222.gamespace.library.SessionOptions.packageName(context) == packageName)
-            io.github.miner7222.gamespace.library.SessionOptions.mode(context) ?: mode else mode
-        val data = UserGame(packageName, mode)
-        systemSettings.userGames = systemSettings.userGames
-            .filter { x -> x.packageName != packageName }
-            .toMutableList()
-            .apply { add(data) }
-        if (io.github.miner7222.gamespace.library.SessionOptions.packageName(context) != packageName ||
-            io.github.miner7222.gamespace.library.SessionOptions.isActive(context)) {
-            applyRuntimeMode(packageName, runtimeMode)
+    internal fun setTarget(packageName: String, userId: Int, target: Int): Result =
+        GameStateOwner.execute(context, userId, packageName, "gpp_set_fi_target",
+            Bundle().apply { putInt("target", target) }) {
+            GameGppChoices.writeLegacy(context, userId, packageName, GameGppChoices.FRAME_INTERP_TARGET, target)
         }
 
-        data
+    internal fun setRuntimeMode(packageName: String, userId: Int, resume: Boolean): Result {
+        val userContext = if (userId == context.userId) context
+            else context.createContextAsUser(UserHandle.of(userId), 0)
+        val operation = Command("gpp_set_mode", Bundle().apply {
+            putString("operation", if (resume) "resume" else "suspend")
+        })
+        val configs = if (resume && ModePreferences.rawMode(userContext, packageName) != 0)
+            defaultInterventions() else emptyList()
+        val result = GameStateOwner.execute(context, userId, packageName, configs + operation) {
+            val mode = if (resume) ModePreferences.rawMode(userContext, packageName)
+                ?: ModePreferences.defaultMode(userContext) else 0
+            applyRuntimeLegacy(packageName, mode, userId)
+        }
+        if (result == Result.OK && (!resume || ModePreferences.rawMode(userContext, packageName) == 0)) {
+            setAngleDriverChoice(packageName, DRIVER_CHOICE_DEFAULT)
+        }
+        return result
     }
 
-    fun applyRuntimeMode(packageName: String, mode: Int): Boolean =
-        applyRuntimeModeForUser(packageName, mode, context.userId)
+    internal suspend fun updateRuntimeMode(packageName: String, resume: Boolean): Result =
+        GameStateOwner.ordered(context.userId) {
+            if (resume && SessionOptions.packageName(context) == packageName && !SessionOptions.isActive(context)) {
+                Result.OK
+            } else GameStateOwner.awaitWrite { setRuntimeMode(packageName, context.userId, resume) }
+        }
 
-    fun applyRuntimeModeForUser(packageName: String, mode: Int, userId: Int): Boolean = withModeLock {
+    internal suspend fun resetRemovedGame(packageName: String): Result =
+        GameStateOwner.ordered(context.userId) {
+            GameStateOwner.awaitWrite {
+                val userId = context.userId
+                val service = IGameManagerService.Stub.asInterface(ServiceManager.getService(Context.GAME_SERVICE))
+                    ?: return@awaitWrite Result.UNAVAILABLE
+                val mode = try {
+                    service.getGameMode(packageName, userId)
+                } catch (_: RemoteException) {
+                    return@awaitWrite Result.UNAVAILABLE
+                }
+                // A manually added app can lose game status when its library entry is removed.
+                // Its overrides still need clearing even though suspend would reject its mode.
+                if (mode == GameManager.GAME_MODE_UNSUPPORTED) setInterventionForUser(packageName, null, userId)
+                else setRuntimeMode(packageName, userId, resume = false)
+            }
+        }
+
+    private fun applyRuntimeLegacy(packageName: String, mode: Int, userId: Int): Boolean {
         require(mode in 0..3)
-        if (!setInterventionForUser(packageName,
-                if (mode == 0) null else GameConfig.ModeBuilder.build(), userId)) return@withModeLock false
+        if (!setInterventionLegacy(packageName,
+                if (mode == 0) null else GameConfig.ModeBuilder.build(), userId)) return false
         val service = IGameManagerService.Stub.asInterface(
             ServiceManager.getService(Context.GAME_SERVICE)
-        ) ?: return@withModeLock false
+        ) ?: return false
         val systemMode = if (mode == 0) GameManager.GAME_MODE_STANDARD else mode
-        // GameManager is bound to its Context's user, never the foreground user.
-        val localManager = manager.takeIf { userId == context.userId }
-        if (localManager != null) {
-            if (localManager.getGameMode(packageName) != systemMode) {
-                localManager.setGameMode(packageName, systemMode)
-            }
-        } else if (service.getGameMode(packageName, userId) != systemMode) {
+        if (service.getGameMode(packageName, userId) != systemMode) {
             service.setGameMode(packageName, systemMode, userId)
         }
-        true
+        return true
     }
 
     fun setupBatteryMode(enable: Boolean) {
@@ -240,9 +323,6 @@ class GameModeUtils @Inject constructor(private val context: Context) {
         )
 
     companion object {
-        private val modeLock = Any()
-        internal fun <T> withModeLock(action: () -> T): T = synchronized(modeLock, action)
-
         const val defaultPreferredMode = GameManager.GAME_MODE_STANDARD
         const val ACTION_ANGLE_FOR_ANDROID = "android.app.action.ANGLE_FOR_ANDROID"
         private const val DRIVER_SELECTION_PACKAGES = "angle_gl_driver_selection_pkgs"
@@ -251,7 +331,6 @@ class GameModeUtils @Inject constructor(private val context: Context) {
         const val DRIVER_CHOICE_ANGLE = "angle"
         const val DRIVER_CHOICE_NATIVE = "native"
         private const val VULKAN_1_0 = 0x00400000
-        private const val TUNING_AUTHORITY = "io.github.miner7222.gametuning.presets"
         private const val TUNING_MANAGED = "managed"
         private const val TUNING_MODES = "modes"
 

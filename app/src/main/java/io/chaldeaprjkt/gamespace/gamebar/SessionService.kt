@@ -64,6 +64,7 @@ import io.chaldeaprjkt.gamespace.gamebar.fps.FpsInteractor
 import io.chaldeaprjkt.gamespace.gamebar.mapper.MapperController
 import io.chaldeaprjkt.gamespace.gamebar.tiles.TileRepository
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import io.chaldeaprjkt.gamespace.utils.ScreenUtils
 import io.github.miner7222.gamespace.GameAspectRatioGesture
 import io.github.miner7222.gamespace.GameAspectRatioTile
@@ -78,6 +79,12 @@ import io.github.miner7222.gamespace.library.GameOption
 import io.github.miner7222.gamespace.library.SessionOptions
 import io.github.miner7222.gamespace.library.SidebarVisibility
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint(Service::class)
 class SessionService : Hilt_SessionService() {
@@ -133,7 +140,6 @@ class SessionService : Hilt_SessionService() {
     private var sessionUserId = android.os.UserHandle.myUserId()
     private val sessionBinder = Binder()
     private var bypassChargeActive = false
-    private lateinit var gameManager: GameManager
     private lateinit var startStatus: SessionStatusOverlay
     private lateinit var sidebar: GameSidebar
     private lateinit var aspectRatioGesture: GameAspectRatioGesture
@@ -142,6 +148,9 @@ class SessionService : Hilt_SessionService() {
     private lateinit var platform: AxPlatformClient
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val modeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var resumeModeJob: Job? = null
+    private var announceOnResume = false
     private var pendingStart: Intent? = null
     private var pendingStartDeadline = 0L
     private var blurFullscreen = false
@@ -168,16 +177,18 @@ class SessionService : Hilt_SessionService() {
         pendingStartDeadline = 0L
     }
 
-    private fun deferStart(intent: Intent) {
-        if (!matchesPending(intent)) pendingStartDeadline = SystemClock.uptimeMillis() + 5000L
-        if (SystemClock.uptimeMillis() >= pendingStartDeadline) {
+    private fun deferStart(intent: Intent): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (!matchesPending(intent) || session.isCleaningUpMode()) pendingStartDeadline = now + 5000L
+        if (now >= pendingStartDeadline) {
             clearPendingStart()
             if (gamePackage == null) stopSelf()
-            return
+            return false
         }
         pendingStart = Intent(intent)
         mainHandler.removeCallbacks(retryStart)
         mainHandler.postDelayed(retryStart, 250L)
+        return true
     }
 
     private val screenOffPanelCollapse = Runnable {
@@ -283,9 +294,6 @@ class SessionService : Hilt_SessionService() {
 
         platform = AxPlatformClient.getInstance()
         platform.init(this)
-
-        gameManager = getSystemService(Context.GAME_SERVICE) as GameManager
-        gameModeUtils.bind(gameManager)
 
         tileRepository.init(platform)
         mediaVolume.start()
@@ -568,7 +576,7 @@ class SessionService : Hilt_SessionService() {
             stopGameSession()
         }
 
-        session.register(packageName, active = false)
+        session.register(packageName)
         if (!session.isRegistered(packageName)) return false
 
         Log.i(TAG, "Starting game session for $packageName")
@@ -591,14 +599,16 @@ class SessionService : Hilt_SessionService() {
         deferredGameStart = true
         sidebar.onGameStart(packageName, active = false, taskId = taskId)
         screenOffSession.onGameStart(packageName)
-        resumeGameSession()
-        // A session first encountered during a call also resumes silently.
-        if (announce && !suspended) startStatus.beginSession(appSettings.showStatusAtGameStart)
+        if (canResumeGameSession()) {
+            announceOnResume = announce
+            resumeGameSession()
+        } else session.suspendRuntime()
         publishSessionStatus()
         return true
     }
 
     private fun suspendGameSession() {
+        announceOnResume = false
         if (gamePackage == null || suspended) return
         suspended = true
         startStatus.cancel()
@@ -615,16 +625,38 @@ class SessionService : Hilt_SessionService() {
         session.suspend()
     }
 
+    private fun canResumeGameSession(): Boolean =
+        suspended && frameworkSessionActive && frameworkGameVisible &&
+            suspensionReasons.isEmpty() && !callListener.isCallActive &&
+            getSystemService(android.os.PowerManager::class.java).isInteractive
+
     private fun resumeGameSession() {
         val packageName = gamePackage ?: return
-        if (!suspended || !frameworkSessionActive || !frameworkGameVisible ||
-            suspensionReasons.isNotEmpty() || callListener.isCallActive ||
-            !getSystemService(android.os.PowerManager::class.java).isInteractive) return
+        if (!canResumeGameSession() || resumeModeJob?.isActive == true) return
+        val retry = Intent(ACTION_RESUME)
+            .putExtra(EXTRA_PACKAGE_NAME, packageName)
+            .putExtra(EXTRA_GAME_PROCESS_ID, gameProcessId)
+            .putExtra(EXTRA_GAME_VISIBLE, true)
+        resumeModeJob = modeScope.launch {
+            val result = session.resumeRuntime(packageName)
+            if (gamePackage != packageName) return@launch
+            if (!canResumeGameSession()) {
+                session.suspendRuntime()
+                return@launch
+            }
+            if (result == Result.UNAVAILABLE && deferStart(retry)) return@launch
+            if (matchesPending(retry)) clearPendingStart()
+            if (result != Result.OK) Log.w(TAG, "Unable to resume mode for $packageName: $result")
+            resumeGameEffects(packageName)
+        }
+    }
+
+    private fun resumeGameEffects(packageName: String) {
         suspended = false
         // A game that starts in a window must not have heads-up taken over first.
         session.setGameWindowed(!sidebar.gameTaskFullscreen)
         session.resume()
-        applyGameModeConfig(packageName)
+        updateActiveGameMode(packageName)
         screenSampler.start(packageName)
         if (deferredGameStart) {
             deferredGameStart = false
@@ -638,9 +670,20 @@ class SessionService : Hilt_SessionService() {
         SessionOptions.brightness(this)?.let { brightnessInteractor.restoreSessionBrightness(it) }
         refreshInGameOptions()
         updateGameUiVisibility()
+        if (announceOnResume) {
+            announceOnResume = false
+            startStatus.beginSession(appSettings.showStatusAtGameStart)
+            publishSessionStatus()
+        }
     }
 
     private fun stopGameSession() {
+        resumeModeJob?.cancel()
+        resumeModeJob = null
+        announceOnResume = false
+        if (gamePackage != null && pendingStart?.getStringExtra(EXTRA_PACKAGE_NAME) == gamePackage) {
+            clearPendingStart()
+        }
         frameworkSessionActive = false
         frameworkGameVisible = false
         suspensionReasons.clear()
@@ -733,7 +776,7 @@ class SessionService : Hilt_SessionService() {
         SidebarVisibility.refresh(this)
         if (gamePackage == null || suspended) return
         session.applyOptions()
-        gamePackage?.let { applyGameModeConfig(it) }
+        gamePackage?.let { updateActiveGameMode(it) }
         updateWifiLock()
         applyAutoDnd()
         sidebar.refreshInGameOptions()
@@ -829,15 +872,9 @@ class SessionService : Hilt_SessionService() {
         session.restoreDnd()
     }
 
-    private fun applyGameModeConfig(app: String) {
-        GameModeUtils.withModeLock {
-            val userGame = settings.userGames.firstOrNull { it.packageName == app }
-            val preferred = SessionOptions.mode(this) ?: userGame?.mode ?: settings.libraryDefaultMode
-            io.github.miner7222.gamespace.library.ModePreferences.publish(this, app, preferred)
-            gameModeUtils.activeGame = io.chaldeaprjkt.gamespace.data.UserGame(app, preferred)
-            // Always reconcile the real service state; a cached choice can outlive an external change.
-            gameModeUtils.applyRuntimeModeForUser(app, preferred, sessionUserId)
-        }
+    private fun updateActiveGameMode(app: String) {
+        val preferred = SessionOptions.savedMode(this, app) ?: settings.libraryDefaultMode
+        gameModeUtils.activeGame = io.chaldeaprjkt.gamespace.data.UserGame(app, preferred)
     }
 
     override fun onDestroy() {
@@ -860,6 +897,7 @@ class SessionService : Hilt_SessionService() {
         contentResolver.unregisterContentObserver(statusObserver)
         contentResolver.unregisterContentObserver(gestureLockObserver)
         stopGameSession()
+        modeScope.cancel()
         cancelWindowBlurs()
         aspectRatioGesture.release()
         unregisterReceiver(dndReceiver)
@@ -871,7 +909,6 @@ class SessionService : Hilt_SessionService() {
         callListener.onCallActiveChanged = null
         tileRepository.dispose()
         mediaVolume.dispose()
-        gameModeUtils.unbind()
         danmakuService.destroy()
         screenSampler.destroy()
         super.onDestroy()

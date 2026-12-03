@@ -111,15 +111,15 @@ class PerAppSettingsFragment : Hilt_PerAppSettingsFragment(),
 
         findPreference<Preference>(PREF_UNREGISTER)?.apply {
             summary = context.getString(R.string.per_app_unregister, viewModel.gameLabel)
-            setOnPreferenceClickListener {
-                viewModel.unregisterGame()
-                activity?.setResult(
-                    Activity.RESULT_OK,
-                    Intent().apply {
-                        putExtra(PREF_UNREGISTER, viewModel.packageName)
-                    }
-                )
-                activity?.finish()
+            setOnPreferenceClickListener { preference ->
+                preference.isEnabled = false
+                val packageName = viewModel.packageName
+                viewLifecycleOwner.lifecycleScope.launch {
+                    if (viewModel.unregisterGame()) {
+                        activity?.setResult(Activity.RESULT_OK, Intent().putExtra(PREF_UNREGISTER, packageName))
+                        activity?.finish()
+                    } else preference.isEnabled = true
+                }
                 true
             }
         }
@@ -170,9 +170,15 @@ class PerAppSettingsFragment : Hilt_PerAppSettingsFragment(),
         return when (preference.key) {
             PREF_PREFERRED_MODE -> {
                 val newMode = (newValue as String).toIntOrNull() ?: 1
-                viewModel.updatePreferredMode(newMode)
-                refreshPerformanceSummary()
-                true
+                val modePreference = preference as ListPreference
+                modePreference.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    viewModel.updatePreferredMode(newMode)
+                    modePreference.value = viewModel.preferredMode.toString()
+                    modePreference.isEnabled = true
+                    refreshPerformanceSummary()
+                }
+                false
             }
             PREF_ANGLE_DRIVER -> {
                 viewModel.updateAngleDriverChoice(newValue as String)

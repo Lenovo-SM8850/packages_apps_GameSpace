@@ -35,16 +35,22 @@ import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.GameConfig
 import io.chaldeaprjkt.gamespace.data.SystemSettings
 import io.chaldeaprjkt.gamespace.data.UserGame
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import io.chaldeaprjkt.gamespace.settings.PerAppSettingsActivity
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils.Companion.describeGameMode
 import io.chaldeaprjkt.gamespace.utils.di.ServiceViewEntryPoint
 import io.chaldeaprjkt.gamespace.utils.entryPointOf
 import io.github.miner7222.gamespace.library.InGameOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class AppListPreferences @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
     PreferenceCategory(context, attrs), Preference.OnPreferenceClickListener {
 
     private val apps = mutableListOf<UserGame>()
+    private val scope = CoroutineScope(Dispatchers.Main.immediate)
 
     private val systemSettings by lazy {
         context.entryPointOf<ServiceViewEntryPoint>().systemSettings()
@@ -169,31 +175,34 @@ class AppListPreferences @JvmOverloads constructor(context: Context, attrs: Attr
             .forEach(::addPreference)
     }
 
-    private fun registerApp(packageName: String) {
+    private fun registerApp(packageName: String) = scope.launch {
+        if (systemSettings.addGame(packageName, UserGame(packageName).mode) != Result.OK) {
+            GameStateOwner.showFailure(context)
+            updateAppList()
+            return@launch
+        }
         // Lift any prior deny so the framework will auto-keep this on reinstall.
         val denied = readDeniedList()
         if (denied.remove(packageName)) writeDeniedList(denied)
 
-        if (apps.none { it.packageName == packageName }) {
-            apps.add(UserGame(packageName))
-        }
-        systemSettings.userGames = apps
         InGameOptions(context).syncSplitAspectRatio()
-        gameModeUtils.setIntervention(packageName, GameConfig.ModeBuilder.build())
+        if (gameModeUtils.setIntervention(packageName, GameConfig.ModeBuilder.build()) != Result.OK) {
+            GameStateOwner.showFailure(context)
+        }
         updateAppList()
     }
 
-    private fun unregisterApp(packageName: String) {
+    private fun finishUnregisteringApp(packageName: String) = scope.launch {
         // Persist the user's "no" so the framework's auto-detect skips this package.
         if (isGameCategory(packageName)) {
             val denied = readDeniedList()
             if (denied.add(packageName)) writeDeniedList(denied)
         }
 
-        apps.removeIf { it.packageName == packageName }
-        systemSettings.userGames = apps
         InGameOptions(context).clearSplitAspectRatio(packageName)
-        gameModeUtils.setIntervention(packageName, null)
+        if (gameModeUtils.resetRemovedGame(packageName) != Result.OK) {
+            GameStateOwner.showFailure(context)
+        }
         updateAppList()
     }
 
@@ -213,7 +222,7 @@ class AppListPreferences @JvmOverloads constructor(context: Context, attrs: Attr
     fun usePerAppResult(result: ActivityResult?) {
         result?.takeIf { it.resultCode == Activity.RESULT_OK }
             ?.data?.getStringExtra(PerAppSettingsActivity.PREF_UNREGISTER)
-            ?.let { unregisterApp(it) }
+            ?.let { finishUnregisteringApp(it) }
     }
 
     fun useSelectorResult(result: ActivityResult?) {

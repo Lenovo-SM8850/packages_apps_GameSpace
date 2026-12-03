@@ -19,9 +19,13 @@ package io.chaldeaprjkt.gamespace.data
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.PowerManager
+import android.os.Bundle
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
+import io.github.miner7222.gamespace.library.ModePreferences
 import javax.inject.Inject
 
 class SystemSettings @Inject constructor(
@@ -113,7 +117,7 @@ class SystemSettings @Inject constructor(
             stayAwakeState.value = wakelock.isHeld
         }
 
-    var userGames
+    val userGames
         get() =
             Settings.System.getStringForUser(
                 resolver, "gamespace_game_list",
@@ -121,22 +125,25 @@ class SystemSettings @Inject constructor(
             )
                 ?.split(";")
                 ?.toList()?.filter { it.isNotEmpty() }
-                ?.map { UserGame.fromSettings(it) }
-                ?.map { game -> game.copy(mode = io.github.miner7222.gamespace.library.SessionOptions
-                    .savedMode(libraryContext, game.packageName) ?: game.mode) } ?: emptyList()
-        set(games) {
-            Settings.System.putStringForUser(
-                resolver,
-                "gamespace_game_list",
-                if (games.isEmpty()) "" else
-                    games.joinToString(";") { game ->
-                        val runtime = if (io.github.miner7222.gamespace.library.SessionOptions.packageName(libraryContext) == game.packageName)
-                            io.github.miner7222.gamespace.library.SessionOptions.mode(libraryContext) else null
-                        game.copy(mode = runtime ?: game.mode).toString()
-                    },
-                userId
-            )
-            gameModeUtils.setupBatteryMode(games.isNotEmpty())
+                ?.map { UserGame.fromSettings(it) } ?: emptyList()
+
+    internal suspend fun addGame(packageName: String, mode: Int = libraryDefaultMode): Result =
+        updateGameRegistration(packageName, mode)
+
+    internal suspend fun removeGame(packageName: String): Result = updateGameRegistration(packageName, null)
+
+    private suspend fun updateGameRegistration(packageName: String, mode: Int?): Result =
+        GameStateOwner.ordered(userId) {
+            GameStateOwner.awaitWrite {
+                val method = if (mode == null) "gpp_remove_game" else "gpp_add_game"
+                val result = GameStateOwner.execute(libraryContext, userId, packageName, method, Bundle().apply {
+                    if (mode != null) putInt("mode", mode)
+                }) {
+                    ModePreferences.writeLegacy(libraryContext, packageName, mode, addOnly = mode != null)
+                }
+                if (result == Result.OK) gameModeUtils.setupBatteryMode(userGames.isNotEmpty())
+                result
+            }
         }
 
     var autoGameDetect

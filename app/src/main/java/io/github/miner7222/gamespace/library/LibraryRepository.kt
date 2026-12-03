@@ -13,6 +13,8 @@ import io.chaldeaprjkt.gamespace.data.GameConfig
 import io.chaldeaprjkt.gamespace.data.SystemSettings
 import io.chaldeaprjkt.gamespace.data.UserGame
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import javax.inject.Inject
 
 /** Library registration mirrors the legacy preference rules. */
@@ -30,20 +32,19 @@ class LibraryRepository @Inject constructor(
             packages.joinToString(";"), UserHandle.USER_CURRENT)
     }
 
-    fun register(packageName: String) {
+    suspend fun register(packageName: String): Boolean {
+        if (settings.addGame(packageName) != Result.OK) return false
         val denied = readDenied()
         if (denied.remove(packageName)) writeDenied(denied)
-        val games = settings.userGames.toMutableList()
-        if (games.none { it.packageName == packageName }) games.add(UserGame(packageName, settings.libraryDefaultMode))
-        settings.userGames = games
-        modes.applyRuntimeMode(packageName,
-            games.first { it.packageName == packageName }.mode)
+        val applied = SessionOptions.packageName(context) == packageName && !SessionOptions.isActive(context) ||
+            modes.updateRuntimeMode(packageName, resume = true) == Result.OK
         LauncherVisibility.sync(context, context.userId)
         InGameOptions(context).syncSplitAspectRatio()
+        return applied
     }
 
-    fun unregister(packageName: String): RemovedGame? {
-        val game = settings.userGames.firstOrNull { it.packageName == packageName } ?: UserGame(packageName)
+    suspend fun unregister(packageName: String): RemovedGame? {
+        val game = settings.userGames.firstOrNull { it.packageName == packageName } ?: return null
         val denied = readDenied()
         val removed = RemovedGame(game, InGameOptions(context).overrides(packageName)[GameOption.SPLIT_RATIO],
             packageName in settings.libraryHomeExceptions, packageName in denied)
@@ -52,23 +53,27 @@ class LibraryRepository @Inject constructor(
                 PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong()))
                 .category == ApplicationInfo.CATEGORY_GAME
         } catch (_: PackageManager.NameNotFoundException) { false }
+        if (settings.removeGame(packageName) != Result.OK) return null
         if (isGame && denied.add(packageName)) writeDenied(denied)
-        settings.userGames = settings.userGames.filter { it.packageName != packageName }
         InGameOptions(context).clearSplitAspectRatio(packageName)
-        modes.setIntervention(packageName, null)
+        if (modes.resetRemovedGame(packageName) != Result.OK) GameStateOwner.showFailure(context)
         settings.libraryHomeExceptions = settings.libraryHomeExceptions - packageName
         LauncherVisibility.sync(context, context.userId)
         return removed
     }
 
-    fun restore(removed: RemovedGame) {
+    suspend fun restore(removed: RemovedGame): Boolean {
         val pkg = removed.game.packageName
+        if (settings.addGame(pkg, removed.game.mode) != Result.OK) return false
+        val denied = readDenied()
+        val deniedChanged = if (removed.wasDenied) denied.add(pkg) else denied.remove(pkg)
+        if (deniedChanged) writeDenied(denied)
         if (removed.showOnHome) settings.libraryHomeExceptions = settings.libraryHomeExceptions + pkg
-        register(pkg)
-        modes.setGameModeFor(pkg, settings, removed.game.mode)
+        val result = modes.setGameModeFor(pkg, removed.game.mode)
         removed.keepAspectRatio?.let { InGameOptions(context).set(pkg, GameOption.SPLIT_RATIO, it) }
-        if (removed.wasDenied) writeDenied(readDenied().apply { add(pkg) })
         LauncherVisibility.sync(context, context.userId)
+        InGameOptions(context).syncSplitAspectRatio()
+        return result == Result.OK
     }
 
     fun launch(packageName: String) {

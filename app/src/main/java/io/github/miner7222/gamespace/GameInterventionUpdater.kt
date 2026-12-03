@@ -17,6 +17,8 @@ import android.util.Log
 import io.github.miner7222.gamespace.library.InGameOptions
 import io.chaldeaprjkt.gamespace.data.GameConfig
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 
 /** Applies versioned interventions to registrations from both GameSpace and the framework. */
 internal class GameInterventionUpdater(
@@ -26,6 +28,7 @@ internal class GameInterventionUpdater(
     private val handler = Handler(HandlerThread(TAG).apply { start() }.looper)
     private val update = Runnable { updateUsers() }
     private val appliedModes = mutableMapOf<Pair<Int, String>, Int>()
+    private val failedAttempts = mutableMapOf<Pair<Int, String>, Pair<String, Int>>()
 
     fun start() {
         val observer = object : ContentObserver(handler) {
@@ -60,12 +63,11 @@ internal class GameInterventionUpdater(
         val users = context.getSystemService(UserManager::class.java)
         var retry = false
         for (user in users.aliveUsers) {
-            // GameManagerService only loads settings for started users. Unlock also retries.
-            if (!users.isUserRunning(UserHandle.of(user.id))) continue
+            // The owner becomes available on unlock, which also schedules this pass.
+            if (!users.isUserUnlocked(UserHandle.of(user.id))) continue
             try {
-                if (users.isUserUnlocked(UserHandle.of(user.id)) &&
-                    !InGameOptions(context.createContextAsUser(UserHandle.of(user.id), 0)).syncSplitAspectRatio()) retry = true
-                if (!updateUser(user.id)) retry = true
+                if (!InGameOptions(context.createContextAsUser(UserHandle.of(user.id), 0)).syncSplitAspectRatio()) retry = true
+                if (!GameStateOwner.withUserLock(user.id) { updateUser(user.id) }) retry = true
             } catch (e: IllegalArgumentException) {
                 Log.w(TAG, "Game settings not ready for user ${user.id}", e)
                 retry = true
@@ -80,9 +82,7 @@ internal class GameInterventionUpdater(
         if (retry) handler.postDelayed(update, RETRY_DELAY_MS)
     }
 
-    private fun updateUser(userId: Int): Boolean = GameModeUtils.withModeLock { updateUserLocked(userId) }
-
-    private fun updateUserLocked(userId: Int): Boolean {
+    private fun updateUser(userId: Int): Boolean {
         val userContext = context.createContextAsUser(UserHandle.of(userId), 0)
         // Only the system-user process owns these files; namespace markers by target user.
         val prefs = context.createDeviceProtectedStorageContext()
@@ -103,24 +103,32 @@ internal class GameInterventionUpdater(
             } catch (_: PackageManager.NameNotFoundException) {
                 // A stale registration will be retried when its package is installed again.
                 editor.remove(packagePrefix + packageName)
+                failedAttempts.remove(userId to packageName)
                 continue
             }
             // A reinstall can clear GameManager's overrides without changing the game list.
             val stamp = "${info.firstInstallTime}:${info.lastUpdateTime}"
             val mode = modes.getValue(packageName)
+            val key = userId to packageName
+            if (failedAttempts[key] == (stamp to mode)) continue
             if (!versionChanged && prefs.getString(packagePrefix + packageName, null) == stamp &&
-                appliedModes[userId to packageName] == mode) {
+                appliedModes[key] == mode) {
                 continue
             }
-            if (gameModeUtils.setInterventionForUser(
-                    packageName, if (mode == 0) null else GameConfig.ModeBuilder.build(), userId)) {
-                appliedModes[userId to packageName] = mode
-                editor.putString(packagePrefix + packageName, stamp)
-            } else {
-                complete = false
+            when (gameModeUtils.setInterventionForUser(
+                packageName, if (mode == 0) null else GameConfig.ModeBuilder.build(), userId
+            )) {
+                Result.OK -> {
+                    failedAttempts.remove(key)
+                    appliedModes[key] = mode
+                    editor.putString(packagePrefix + packageName, stamp)
+                }
+                Result.UNAVAILABLE -> complete = false
+                else -> failedAttempts[key] = stamp to mode
             }
         }
         appliedModes.keys.removeAll { it.first == userId && it.second !in packages }
+        failedAttempts.keys.removeAll { it.first == userId && it.second !in packages }
         // Forget removed registrations so adding the same installed package applies defaults again.
         prefs.all.keys.filter { it.startsWith(packagePrefix) }
             .filter { it.removePrefix(packagePrefix) !in packages }

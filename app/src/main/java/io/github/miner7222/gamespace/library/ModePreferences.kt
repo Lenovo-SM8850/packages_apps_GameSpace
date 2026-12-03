@@ -4,10 +4,8 @@ package io.github.miner7222.gamespace.library
 
 import android.content.Context
 import android.provider.Settings
-import org.json.JSONObject
-import io.chaldeaprjkt.gamespace.utils.GameModeUtils
 
-/** Separates saved mode choices from the framework's temporarily published session mode. */
+/** Saved mode choices shared with GameTuning and the framework. */
 object ModePreferences {
     const val DEFAULT = "gamespace_default_game_mode"
 
@@ -18,24 +16,16 @@ object ModePreferences {
         context.contentResolver, LibraryKeys.GAMES, context.userId).orEmpty().split(';')
         .firstOrNull { it.substringBefore('=') == packageName }?.substringAfter('=')?.toIntOrNull()
 
-    fun publish(context: Context, packageName: String, mode: Int): Unit = GameModeUtils.withModeLock {
-        require(mode in 0..3)
+    /** Called with the legacy owner's per-user lock held. Null removes the registration. */
+    internal fun writeLegacy(context: Context, packageName: String, mode: Int?, addOnly: Boolean = false): Boolean {
+        require(mode == null || mode in 0..3)
         val raw = Settings.System.getStringForUser(context.contentResolver, LibraryKeys.GAMES, context.userId).orEmpty()
-        val entries = raw.split(';').map { if (it.substringBefore('=') == packageName) "$packageName=$mode" else it }
-        val next = entries.joinToString(";")
-        if (next != raw) Settings.System.putStringForUser(context.contentResolver, LibraryKeys.GAMES, next, context.userId)
-    }
-
-    fun saveRecoveryMode(context: Context, packageName: String, mode: Int) {
-        val prefs = context.getSharedPreferences("persisted_session", Context.MODE_PRIVATE)
-        val raw = prefs.getString("session", "").orEmpty()
-        if (raw.isEmpty()) return
-        try {
-            val state = JSONObject(raw)
-            if (state.optString("packageName") != packageName) return
-            state.put("preferredMode", mode)
-            check(prefs.edit().putString("session", state.toString()).commit()) { "Cannot save preferred mode recovery state" }
-        } catch (_: org.json.JSONException) { }
+        val entries = raw.split(';').filter { it.isNotEmpty() }
+        val others = entries.filterNot { it.substringBefore('=') == packageName }
+        if (addOnly && others.size != entries.size) return true
+        val next = (if (mode == null) others else others + "$packageName=$mode").joinToString(";")
+        return next == raw || Settings.System.putStringForUser(
+            context.contentResolver, LibraryKeys.GAMES, next, context.userId)
     }
 
     fun recoverIfIdle(context: Context) = SessionRecovery.recoverIfIdle(context)

@@ -22,11 +22,20 @@ import io.chaldeaprjkt.gamespace.gamebar.tiles.TileAction
 import io.chaldeaprjkt.gamespace.gamebar.tiles.TileCategory
 import io.chaldeaprjkt.gamespace.gamebar.tiles.TileKind
 import io.chaldeaprjkt.gamespace.gamebar.tiles.TileOption
+import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import org.json.JSONObject
 import io.github.miner7222.gamespace.library.SessionOptions
 import io.github.miner7222.gamespace.library.ModePreferences
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** All off paths use these per-user maps; remembered tile choices are separate. */
 object GameGppChoices {
@@ -34,7 +43,7 @@ object GameGppChoices {
         val raw = Settings.Secure.getStringForUser(context.contentResolver, key, userId)
         return if (raw.isNullOrEmpty()) JSONObject() else JSONObject(raw)
     }
-    fun write(context: Context, userId: Int, pkg: String, key: String, next: Int): Boolean {
+    internal fun writeLegacy(context: Context, userId: Int, pkg: String, key: String, next: Int): Boolean {
         val map = read(context, userId, key)
         if (next == 0) map.remove(pkg) else map.put(pkg, next)
         return Settings.Secure.putStringForUser(context.contentResolver, key, map.toString(), userId)
@@ -56,22 +65,20 @@ object GameGppChoices {
         return context.userId
     }
 
-    /** Clears all choices for [forUser], or for the user running the game when it is null. */
-    fun clear(context: Context, pkg: String, forUser: Int? = null): Boolean {
-        val user = forUser ?: userId(context, pkg)
+    internal fun clearLegacy(context: Context, pkg: String, userId: Int): Boolean {
         for (key in listOf(FRAME_INTERP, SUPER_RESOLUTION, FRAME_INTERP_TARGET)) {
-            if (read(context, user, key).has(pkg) &&
-                !write(context, user, pkg, key, 0)) return false
+            if (read(context, userId, key).has(pkg) &&
+                !writeLegacy(context, userId, pkg, key, 0)) return false
         }
         return true
     }
 
     /** Resets a stored target that the current interpolation factor does not offer to Auto. */
-    fun resetTarget(context: Context, userId: Int, pkg: String): Boolean {
+    internal fun resetTargetLegacy(context: Context, userId: Int, pkg: String): Boolean {
         val target = read(context, userId, FRAME_INTERP_TARGET).optInt(pkg, 0)
         val factor = read(context, userId, FRAME_INTERP).optInt(pkg, 0)
         return target == 0 || target in GppModeRules.targetChoices(factor) ||
-            write(context, userId, pkg, FRAME_INTERP_TARGET, 0)
+            writeLegacy(context, userId, pkg, FRAME_INTERP_TARGET, 0)
     }
 
     const val FRAME_INTERP = "game_frame_interp"
@@ -81,8 +88,7 @@ object GameGppChoices {
 }
 
 /**
- * A per-game choice for the game post-processing service. The dashboard stores it in a
- * Settings.Secure map that the tuning session service reads; the service applies and releases it.
+ * A per-game choice for the game post-processing service.
  */
 abstract class GameGppTile(
     protected val context: Context,
@@ -98,6 +104,9 @@ abstract class GameGppTile(
     private val noticeState = mutableStateOf<String?>(null)
     private var available = false
     private var observer: ContentObserver? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var pendingWrite: Job? = null
+    internal val modes = GameModeUtils(context)
 
     override val kind = TileKind.DIALOG
     override val category = TileCategory.DISPLAY
@@ -145,6 +154,8 @@ abstract class GameGppTile(
     }
 
     fun onGameStop() {
+        pendingWrite?.cancel()
+        pendingWrite = null
         unobserve()
         gamePackage = null
         gameUserId = context.userId
@@ -192,29 +203,46 @@ abstract class GameGppTile(
         reload()
         val pkg = gamePackage ?: return
         if (!available || next !in values) return
-        try {
-            val currentMode = SessionOptions.mode(context) ?: SessionOptions.savedMode(context, pkg)
-                ?: ModePreferences.rawMode(context, pkg) ?: ModePreferences.defaultMode(context)
-            val targetMode = GppModeRules.modeForChoice(currentMode, next)
-            if (targetMode != currentMode && !SessionOptions.chooseMode(context, targetMode)) {
-                showFailure()
-                return
+        val userId = gameUserId
+        changeChoice({
+            val hasSession = SessionOptions.packageName(context) == pkg
+            val applyRuntime = !hasSession || SessionOptions.isActive(context)
+            val liveMode = if (userId == context.userId && hasSession)
+                SessionOptions.mode(context) ?: SessionOptions.savedMode(context, pkg) else null
+            GameStateOwner.awaitWrite {
+                val gameContext = if (userId == context.userId) context
+                    else context.createContextAsUser(UserHandle.of(userId), 0)
+                val currentMode = liveMode ?: ModePreferences.rawMode(gameContext, pkg)
+                    ?: ModePreferences.defaultMode(gameContext)
+                modes.setChoice(pkg, userId, setting, next, currentMode, applyRuntime, hasSession)
             }
-            if (!GameGppChoices.write(context, gameUserId, pkg, setting, next) ||
-                !GameGppChoices.resetTarget(context, gameUserId, pkg)) {
-                showFailure()
-                return
-            }
-            mode.value = next
+        }) {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
             val remembered = GppModeRules.rememberedChoice(prefs.getInt("${setting}_last", 0), next)
             if (remembered != prefs.getInt("${setting}_last", 0)) {
                 prefs.edit().putInt("${setting}_last", remembered).apply()
             }
-            onChanged?.invoke()
-        } catch (e: Exception) {
-            Log.w(TAG, "Unable to change $setting", e)
-            showFailure()
+        }
+    }
+
+    internal fun changeChoice(write: suspend () -> Result, onSuccess: () -> Unit = {}) {
+        if (pendingWrite?.isActive == true) return
+        val pkg = gamePackage ?: return
+        val userId = gameUserId
+        pendingWrite = scope.launch {
+            val result = try {
+                GameStateOwner.ordered(userId, write).also {
+                    if (it == Result.OK) onSuccess()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to change $setting", e)
+                Result.FAILED_UNKNOWN
+            }
+            if (result != Result.OK) showFailure()
+            SessionOptions.modeChanged(context, pkg)
+            refresh()
         }
     }
 
@@ -324,17 +352,8 @@ class GameFrameInterpTile @Inject constructor(
         val pkg = gamePackage ?: return
         val next = option.id.toIntOrNull() ?: return
         if (!isEnabled || !GppModeRules.targetSelectable(selectedValue, superResolutionOn.value, next)) return
-        try {
-            if (!GameGppChoices.write(context, gameUserId, pkg, GameGppChoices.FRAME_INTERP_TARGET, next)) {
-                showFailure()
-                return
-            }
-            storedTarget.value = next
-            onChanged?.invoke()
-        } catch (e: Exception) {
-            Log.w("GameGppTile", "Unable to change the frame interpolation target", e)
-            showFailure()
-        }
+        val userId = gameUserId
+        changeChoice({ GameStateOwner.awaitWrite { modes.setTarget(pkg, userId, next) } })
     }
 
     private fun targetLabel(value: Int): String =

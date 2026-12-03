@@ -21,6 +21,7 @@ import androidx.palette.graphics.Palette
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.chaldeaprjkt.gamespace.data.SystemSettings
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,7 +125,12 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun register(packageName: String) { repository.register(packageName); refresh() }
+    fun register(packageName: String) {
+        viewModelScope.launch {
+            if (!repository.register(packageName)) GameStateOwner.showFailure(context)
+            refresh()
+        }
+    }
     fun setSort(sort: Int) { settings.librarySort = sort; refresh() }
     fun showOnHome(packageName: String, enabled: Boolean) {
         settings.libraryHomeExceptions = if (enabled) settings.libraryHomeExceptions + packageName

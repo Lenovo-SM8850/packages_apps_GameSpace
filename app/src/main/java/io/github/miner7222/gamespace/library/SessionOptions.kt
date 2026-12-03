@@ -3,14 +3,14 @@
 package io.github.miner7222.gamespace.library
 
 import android.content.Context
+import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import io.github.miner7222.gamespace.GameGppChoices
-import io.github.miner7222.gamespace.GppModeRules
 
 /** Panel choices live only between a service's game start and full session end. */
 object SessionOptions {
-    private class State(val packageName: String, var savedMode: Int) {
+    private class State(val packageName: String) {
         val choices = mutableMapOf<GameOption, Int>()
-        var mode: Int? = null
         var autoBrightness: Boolean? = null
         var brightness: Float? = null
         var suspended = false
@@ -20,14 +20,12 @@ object SessionOptions {
 
     fun start(context: Context, packageName: String) {
         if (states[context.userId]?.packageName == packageName) return
-        states[context.userId] = State(packageName,
-            ModePreferences.rawMode(context, packageName) ?: ModePreferences.defaultMode(context))
+        states[context.userId] = State(packageName)
         notify(context)
     }
 
     fun end(context: Context) {
-        val state = states.remove(context.userId) ?: return
-        ModePreferences.publish(context, state.packageName, state.savedMode)
+        if (states.remove(context.userId) == null) return
         notify(context)
     }
 
@@ -86,11 +84,6 @@ object SessionOptions {
         return (state.choices[option] ?: saved) != saved
     }
 
-    fun modeDiffersFromSaved(context: Context): Boolean {
-        val state = states[context.userId] ?: return false
-        return (state.mode ?: state.savedMode) != state.savedMode
-    }
-
     fun autoBrightness(context: Context): Boolean? = states[context.userId]?.autoBrightness
     fun chooseAutoBrightness(context: Context, enabled: Boolean): Boolean {
         val state = states[context.userId] ?: return false
@@ -101,30 +94,19 @@ object SessionOptions {
     }
 
     fun savedMode(context: Context, packageName: String): Int? =
-        states[context.userId]?.takeIf { it.packageName == packageName }?.savedMode
+        if (this.packageName(context) == packageName) ModePreferences.rawMode(context, packageName)
+            ?: ModePreferences.defaultMode(context) else null
 
-    fun saveMode(context: Context, packageName: String, mode: Int) {
-        require(mode in 0..3)
-        states[context.userId]?.takeIf { it.packageName == packageName }?.let { state ->
-            state.savedMode = mode
-            // A session override would otherwise keep the old mode, e.g. Performance raised by FI.
-            if (state.mode != null) state.mode = mode
-        }
-        ModePreferences.saveRecoveryMode(context, packageName, mode)
-        notify(context)
+    internal fun modeChanged(context: Context, packageName: String) {
+        if (this.packageName(context) == packageName) notify(context)
     }
 
-    fun mode(context: Context): Int? = states[context.userId]?.mode
-    fun chooseMode(context: Context, mode: Int): Boolean {
-        require(mode in 0..3)
-        val state = states[context.userId] ?: return false
-        if (!GppModeRules.keepFeatures(mode) && !GameGppChoices.clear(context, state.packageName)) return false
-        state.mode = mode
-        state.savedMode = mode
-        ModePreferences.saveRecoveryMode(context, state.packageName, mode)
-        if (!state.suspended) ModePreferences.publish(context, state.packageName, mode)
-        notify(context)
-        return true
+    fun mode(context: Context): Int? = packageName(context)?.let { savedMode(context, it) }
+
+    internal suspend fun chooseMode(context: Context, mode: Int): Result {
+        val packageName = packageName(context) ?: return Result.REJECTED
+        val userId = GameGppChoices.userId(context, packageName)
+        return GameModeUtils(context).setGameModeFor(packageName, mode, userId)
     }
 
     fun observe(context: Context, onChange: () -> Unit): AutoCloseable {

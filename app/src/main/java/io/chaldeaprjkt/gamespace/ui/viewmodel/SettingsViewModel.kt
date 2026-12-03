@@ -18,10 +18,13 @@ import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.AppSettings
 import io.chaldeaprjkt.gamespace.data.GameSession
 import io.chaldeaprjkt.gamespace.data.SystemSettings
-import io.chaldeaprjkt.gamespace.data.UserGame
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import io.github.miner7222.gamespace.library.GameOption
 import javax.inject.Inject
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 
 data class GameModeOption(
     val mode: Int,
@@ -188,25 +191,26 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun registerGame(packageName: String) {
-        val games = systemSettings.userGames.toMutableList()
-        if (!games.any { it.packageName == packageName }) {
-            games.add(UserGame(packageName, systemSettings.libraryDefaultMode))
-            systemSettings.userGames = games
+        viewModelScope.launch {
+            if (systemSettings.addGame(packageName) != Result.OK) GameStateOwner.showFailure(context)
+            loadRegisteredGames()
         }
-        loadRegisteredGames()
     }
 
     fun unregisterGame(packageName: String) {
-        gameModeUtils.setAngleDriverChoice(packageName, GameModeUtils.DRIVER_CHOICE_DEFAULT)
-        val games = systemSettings.userGames.toMutableList()
-        games.removeIf { it.packageName == packageName }
-        systemSettings.userGames = games
-        loadRegisteredGames()
+        viewModelScope.launch {
+            if (systemSettings.removeGame(packageName) == Result.OK) {
+                gameModeUtils.setAngleDriverChoice(packageName, GameModeUtils.DRIVER_CHOICE_DEFAULT)
+            } else GameStateOwner.showFailure(context)
+            loadRegisteredGames()
+        }
     }
 
     fun updateGameMode(packageName: String, mode: Int) {
-        gameModeUtils.setGameModeFor(packageName, systemSettings, mode)
-        loadRegisteredGames()
+        viewModelScope.launch {
+            if (gameModeUtils.setGameModeFor(packageName, mode) != Result.OK) GameStateOwner.showFailure(context)
+            loadRegisteredGames()
+        }
     }
 
     val gameModeOptions = listOf(

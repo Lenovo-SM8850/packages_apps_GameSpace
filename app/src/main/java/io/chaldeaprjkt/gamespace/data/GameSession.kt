@@ -23,13 +23,21 @@ import android.hardware.display.DisplayManager
 import android.view.Display
 import android.media.AudioManager
 import android.os.RemoteException
+import android.os.UserManager
 import android.util.Log
 import com.google.gson.Gson
 import io.github.miner7222.gamespace.library.SessionOptions
 import io.github.miner7222.gamespace.library.GameOption
 import io.github.miner7222.gamespace.TouchSensitivitySettings
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner.Result
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class GameSession @Inject constructor(
     private val context: Context,
@@ -42,6 +50,7 @@ class GameSession @Inject constructor(
     private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     private var liveState: SessionState? = null
+    private var suspendModeJob: Job? = null
     private val displayManager by lazy { context.getSystemService(DisplayManager::class.java) }
     // Danmaku only runs over a fullscreen game; in split screen or a window heads-up stays on.
     private var gameWindowed = false
@@ -134,7 +143,7 @@ class GameSession @Inject constructor(
         state = snapshot.copy(appliedRingerMode = 3)
     }
 
-    fun register(sessionName: String, active: Boolean = true) {
+    internal fun register(sessionName: String) {
         if (isRegistered(sessionName)) return
         if (!tryUnregister()) return
 
@@ -143,15 +152,12 @@ class GameSession @Inject constructor(
             packageName = sessionName,
             userId = context.userId,
             preferredMode = SessionOptions.savedMode(context, sessionName),
-            suspended = !active,
+            suspended = true,
         )
         // Commit original values and ownership before each system setting is changed.
         state = saved
         liveState = saved
-        if (active) applyOptions() else {
-            SessionOptions.setSuspended(context, true)
-            GameModeUtils(context).applyRuntimeModeForUser(sessionName, 0, context.userId)
-        }
+        SessionOptions.setSuspended(context, true)
     }
 
     internal fun isRegistered(sessionName: String): Boolean = liveState?.packageName == sessionName
@@ -302,13 +308,45 @@ class GameSession @Inject constructor(
         persistRecovery(orig)
         SessionOptions.setSuspended(context, true)
         releaseEffects(orig)
-        // Remove GameSpace's runtime interventions while leaving the selected mode in memory.
-        GameModeUtils(context).applyRuntimeModeForUser(orig.packageName, 0,
-            orig.userId ?: context.userId)
+        suspendRuntime()
+    }
+
+    internal fun suspendRuntime() {
+        val orig = liveState?.takeIf { it.suspended } ?: return
+        if (suspendModeJob?.isActive == true) return
+        val userId = orig.userId ?: context.userId
+        val stillSuspended = { liveState === orig && orig.suspended }
+        suspendModeJob = modeScope.launch {
+            val result = GameStateOwner.retryUnavailable(stillSuspended, SUSPEND_RETRY_MS) {
+                GameStateOwner.ordered(userId) {
+                    if (!stillSuspended()) return@ordered Result.REJECTED
+                    GameStateOwner.attemptWrite {
+                        GameModeUtils(context).setRuntimeMode(orig.packageName, userId, resume = false)
+                    }
+                }
+            }
+            if (result != Result.OK && stillSuspended()) {
+                Log.w(TAG, "Unable to suspend mode for ${orig.packageName}: $result")
+            }
+        }
+    }
+
+    internal suspend fun resumeRuntime(packageName: String): Result {
+        val orig = liveState?.takeIf { it.packageName == packageName } ?: return Result.REJECTED
+        val userId = orig.userId ?: context.userId
+        return GameStateOwner.ordered(userId) {
+            if (liveState !== orig) return@ordered Result.REJECTED
+            val result = GameStateOwner.attemptWrite {
+                GameModeUtils(context).setRuntimeMode(packageName, userId, resume = true)
+            }
+            if (result != Result.UNAVAILABLE) suspendModeJob?.cancel()
+            result
+        }
     }
 
     fun resume() {
         val orig = liveState?.takeIf { it.suspended } ?: return
+        suspendModeJob?.cancel()
         orig.suspended = false
         persistRecovery(orig)
         SessionOptions.setSuspended(context, false)
@@ -352,9 +390,9 @@ class GameSession @Inject constructor(
         try {
             return releaseSession()
         } catch (e: RemoteException) {
-            Log.w("SessionRecovery", "Game service unavailable during recovery", e)
+            Log.w(TAG, "Game service unavailable during recovery", e)
         } catch (e: RuntimeException) {
-            Log.w("SessionRecovery", "Session recovery deferred", e)
+            Log.w(TAG, "Session recovery deferred", e)
         }
         return false
     }
@@ -363,9 +401,13 @@ class GameSession @Inject constructor(
         releaseSession()
     }
 
+    internal fun isCleaningUpMode(): Boolean = cleanupJobs[context.userId]?.isActive == true
+
     private fun releaseSession(): Boolean {
+        suspendModeJob?.cancel()
+        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return false
+        if (isCleaningUpMode()) return false
         val orig = liveState?.copy() ?: state?.copy()
-        val savedMode = orig?.let { SessionOptions.savedMode(context, it.packageName) ?: it.preferredMode }
         liveState = null
         gameBlursOff = false
         SessionOptions.end(context)
@@ -377,18 +419,32 @@ class GameSession @Inject constructor(
         if (orig == null) return true
         check(orig.userId == null || orig.userId == context.userId) { "Session recovery user mismatch" }
         releaseEffects(orig)
-        savedMode?.let {
-            io.github.miner7222.gamespace.library.ModePreferences.publish(context, orig.packageName, it)
+        val userId = orig.userId ?: context.userId
+        cleanupJobs[userId] = modeScope.launch {
+            try {
+                val result = GameStateOwner.ordered(userId) {
+                    GameStateOwner.awaitWrite {
+                        GameModeUtils(context).setRuntimeMode(orig.packageName, userId, resume = false)
+                    }
+                }
+                if (result != Result.OK) Log.w(TAG, "Unable to release mode for ${orig.packageName}: $result")
+                // Only UNAVAILABLE is safe to retry via the next recovery or attachment.
+                if (result != Result.UNAVAILABLE) state = null
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Unable to finish session recovery", e)
+            } finally {
+                cleanupJobs.remove(userId)
+            }
         }
-        // Recovery and full end only release runtime interventions. A live start applies its mode.
-        if (!GameModeUtils(context).applyRuntimeModeForUser(orig.packageName, 0,
-                orig.userId ?: context.userId)) return false
-        state = null
-        return true
+        return false
     }
 
 
     companion object {
+        private const val TAG = "SessionRecovery"
+        private const val SUSPEND_RETRY_MS = 5_000L
+        private val modeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private val cleanupJobs = mutableMapOf<Int, Job>()
         const val PREFS_NAME = "persisted_session"
         const val KEY_SAVED_SESSION = "session"
     }

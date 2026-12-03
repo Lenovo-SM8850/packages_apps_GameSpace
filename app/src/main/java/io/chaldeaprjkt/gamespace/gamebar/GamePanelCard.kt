@@ -86,6 +86,7 @@ import io.chaldeaprjkt.gamespace.gamebar.fps.FpsInteractor
 import io.chaldeaprjkt.gamespace.gamebar.tiles.*
 import io.chaldeaprjkt.gamespace.settings.SettingsActivity
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
 import io.github.miner7222.gamespace.FitLabel
 import io.github.miner7222.gamespace.GameAspectRatioTile
 import io.github.miner7222.gamespace.gamebar.DashboardDetailSheet
@@ -230,7 +231,14 @@ fun GamePanelCard(
                             onGraph = { graphExpanded = !graphExpanded }, onEdit = { editing = true },
                             onSettings = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) })
                         DashboardModes(selectedMode, compact, Modifier.padding(horizontal = px).padding(top = if (compact) 4.dp else 8.dp),
-                            onNone = noneAction, onMode = { SessionOptions.chooseMode(context, it.toSystemGameMode()) })
+                            onNone = noneAction, onMode = { mode ->
+                                scope.launch {
+                                    val result = SessionOptions.chooseMode(context, mode.toSystemGameMode())
+                                    if (result != GameStateOwner.Result.OK) {
+                                        message(context.getString(R.string.game_mode_change_failed))
+                                    }
+                                }
+                            })
                         DashboardPreset(gamePackage, selectedMode, revision, onOpen = onDismiss)
                         ScrollEdge(scrolled)
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)

@@ -76,6 +76,7 @@
 
     <!-- Game Mode Labels -->
     <string name="game_mode_unsupported">Unsupported</string>
+    <string name="game_mode_change_failed">Couldn\'t change game mode</string>
     <string name="game_mode_balanced">Balanced</string>
     <string name="game_mode_performance">Performance</string>
     <string name="game_mode_battery">Battery</string>

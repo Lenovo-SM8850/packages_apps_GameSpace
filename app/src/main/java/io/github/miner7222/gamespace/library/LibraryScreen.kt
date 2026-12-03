@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.ui.viewmodel.PerAppSettingsViewModel
 import kotlinx.coroutines.launch
+import io.chaldeaprjkt.gamespace.utils.GameStateOwner
 
 @Composable
 fun LibraryScreen(state: LibraryState, library: LibraryViewModel,
@@ -153,20 +154,24 @@ fun LibraryScreen(state: LibraryState, library: LibraryViewModel,
                     GameSheet(game, expanded, state, library, gameSettings, resumeGeneration,
                         initialDestination = GameSettingsDestination.entries.firstOrNull { it.name == initialDestination },
                         onDismiss = { selectedPackage = null },
-                        onRemove = {
+                        onRemove = { scope.launch {
                             val removed = library.repository.unregister(game.packageName)
-                            selectedPackage = null
                             library.refresh()
-                            if (removed != null) scope.launch {
-                                snackbar.currentSnackbarData?.dismiss()
-                                val result = snackbar.showSnackbar(context.getString(R.string.library_removed, game.label),
-                                    context.getString(R.string.library_undo), duration = SnackbarDuration.Long)
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    library.repository.restore(removed)
-                                    library.refresh()
-                                }
+                            if (removed == null) {
+                                GameStateOwner.showFailure(context)
+                                return@launch
                             }
-                        })
+                            if (selectedPackage == game.packageName) selectedPackage = null
+                            snackbar.currentSnackbarData?.dismiss()
+                            val result = snackbar.showSnackbar(context.getString(R.string.library_removed, game.label),
+                                context.getString(R.string.library_undo), duration = SnackbarDuration.Long)
+                            if (result == SnackbarResult.ActionPerformed) {
+                                if (!library.repository.restore(removed)) {
+                                    GameStateOwner.showFailure(context)
+                                }
+                                library.refresh()
+                            }
+                        } })
                 }
             }
         }
