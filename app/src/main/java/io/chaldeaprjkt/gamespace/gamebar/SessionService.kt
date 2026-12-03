@@ -567,7 +567,10 @@ class SessionService : Hilt_SessionService() {
         if (gamePackage != null) {
             stopGameSession()
         }
-        
+
+        session.register(packageName, active = false)
+        if (!session.isRegistered(packageName)) return false
+
         Log.i(TAG, "Starting game session for $packageName")
         sessionUserId = userId
         gamePackage = packageName
@@ -585,8 +588,6 @@ class SessionService : Hilt_SessionService() {
         ThreeFingerStateService.notifyChanged(this)
         bypassChargeActive = false
         cancelWindowBlurs()
-        session.unregister()
-        session.register(packageName, active = false)
         deferredGameStart = true
         sidebar.onGameStart(packageName, active = false, taskId = taskId)
         screenOffSession.onGameStart(packageName)
@@ -657,7 +658,7 @@ class SessionService : Hilt_SessionService() {
         sidebar.onGameLeave()
         restoreAutoDnd()
         cancelWindowBlurs()
-        session.unregister()
+        session.tryUnregister()
         gameModeUtils.activeGame = null
         callListener.destroy()
         danmakuService.setSessionActive(false)

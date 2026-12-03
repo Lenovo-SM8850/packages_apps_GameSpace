@@ -22,6 +22,8 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.view.Display
 import android.media.AudioManager
+import android.os.RemoteException
+import android.util.Log
 import com.google.gson.Gson
 import io.github.miner7222.gamespace.library.SessionOptions
 import io.github.miner7222.gamespace.library.GameOption
@@ -133,8 +135,8 @@ class GameSession @Inject constructor(
     }
 
     fun register(sessionName: String, active: Boolean = true) {
-        if (liveState?.packageName == sessionName) return
-        unregister()
+        if (isRegistered(sessionName)) return
+        if (!tryUnregister()) return
 
         SessionOptions.start(context, sessionName)
         val saved = SessionState(
@@ -151,6 +153,8 @@ class GameSession @Inject constructor(
             GameModeUtils(context).applyRuntimeModeForUser(sessionName, 0, context.userId)
         }
     }
+
+    internal fun isRegistered(sessionName: String): Boolean = liveState?.packageName == sessionName
 
     /** Recovery metadata is written before taking ownership and after releasing it. */
     fun applyOptions() {
@@ -344,7 +348,22 @@ class GameSession @Inject constructor(
         persistRecovery(orig)
     }
 
+    internal fun tryUnregister(): Boolean {
+        try {
+            return releaseSession()
+        } catch (e: RemoteException) {
+            Log.w("SessionRecovery", "Game service unavailable during recovery", e)
+        } catch (e: RuntimeException) {
+            Log.w("SessionRecovery", "Session recovery deferred", e)
+        }
+        return false
+    }
+
     fun unregister() {
+        releaseSession()
+    }
+
+    private fun releaseSession(): Boolean {
         val orig = liveState?.copy() ?: state?.copy()
         val savedMode = orig?.let { SessionOptions.savedMode(context, it.packageName) ?: it.preferredMode }
         liveState = null
@@ -355,7 +374,7 @@ class GameSession @Inject constructor(
         systemSettings.bypassChargeEnabled = false
         systemSettings.stayAwake = false
         TouchSensitivitySettings.restoreDefaults(context)
-        if (orig == null) return
+        if (orig == null) return true
         check(orig.userId == null || orig.userId == context.userId) { "Session recovery user mismatch" }
         releaseEffects(orig)
         savedMode?.let {
@@ -363,8 +382,9 @@ class GameSession @Inject constructor(
         }
         // Recovery and full end only release runtime interventions. A live start applies its mode.
         if (!GameModeUtils(context).applyRuntimeModeForUser(orig.packageName, 0,
-                orig.userId ?: context.userId)) return
+                orig.userId ?: context.userId)) return false
         state = null
+        return true
     }
 
 
