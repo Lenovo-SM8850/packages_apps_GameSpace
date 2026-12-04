@@ -32,9 +32,11 @@ class GameSpace : Hilt_GameSpace() {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "Application created")
+        val services = entryPointOf<ServiceViewEntryPoint>()
+        services.gameSession().startTrackingOverview()
         if (UserHandle.myUserId() == UserHandle.USER_SYSTEM) {
             GameInterventionUpdater(
-                this, entryPointOf<ServiceViewEntryPoint>().gameModeUtils()
+                this, services.gameModeUtils()
             ).start()
         }
     }

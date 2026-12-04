@@ -18,10 +18,15 @@
 package io.chaldeaprjkt.gamespace.data
 
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.view.Display
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.RemoteException
 import android.os.UserManager
 import android.util.Log
@@ -64,6 +69,39 @@ class GameSession @Inject constructor(
     // Window blurs stay on until the game has held the fullscreen foreground for a while.
     private var gameBlursOff = false
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var overviewVisible = false
+    private var pendingWindowBlurRestore: SessionState? = null
+    private var releasedModeForPendingBlur = false
+    private val finishWindowBlurRestore = Runnable {
+        overviewVisible = false
+        val orig = pendingWindowBlurRestore ?: return@Runnable
+        try {
+            writeRestoredWindowBlurs(orig)
+            cancelWindowBlurRestore()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Unable to restore window blurs", e)
+        }
+    }
+
+    internal fun startTrackingOverview() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                overviewVisible = intent.action == ACTION_OVERVIEW_VISIBILITY_CHANGED &&
+                    intent.getBooleanExtra(KEY_VISIBLE, false)
+                if (!overviewVisible) finishWindowBlurRestore.run()
+            }
+        }
+        context.registerReceiver(
+            receiver, IntentFilter(ACTION_OVERVIEW_VISIBILITY_CHANGED),
+            "android.permission.STATUS_BAR_SERVICE", mainHandler, Context.RECEIVER_EXPORTED,
+        )
+        context.registerReceiver(
+            receiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+            null, mainHandler, Context.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
     fun setWindowBlursDisabled(disabled: Boolean) {
         if (gameBlursOff == disabled) return
         gameBlursOff = disabled
@@ -72,6 +110,7 @@ class GameSession @Inject constructor(
 
     private fun applyWindowBlurs(orig: SessionState) {
         if (gameBlursOff) {
+            cancelWindowBlurRestore()
             val current = systemSettings.disableWindowBlurs
             if (current != 1) {
                 if (!orig.ownsWindowBlurs) {
@@ -86,10 +125,28 @@ class GameSession @Inject constructor(
         }
     }
 
-    private fun restoreWindowBlurs(orig: SessionState) {
+    private fun restoreWindowBlurs(orig: SessionState, defer: Boolean = true) {
+        if (defer && overviewVisible) {
+            if (pendingWindowBlurRestore == null) {
+                mainHandler.postDelayed(finishWindowBlurRestore, WINDOW_BLUR_RESTORE_TIMEOUT_MS)
+            }
+            pendingWindowBlurRestore = orig
+        } else {
+            writeRestoredWindowBlurs(orig)
+            cancelWindowBlurRestore()
+        }
+    }
+
+    private fun writeRestoredWindowBlurs(orig: SessionState) {
         systemSettings.disableWindowBlurs = orig.disableWindowBlurs
         orig.ownsWindowBlurs = false
-        persistRecovery(orig)
+        if (releasedModeForPendingBlur) state = null else persistRecovery(orig)
+    }
+
+    private fun cancelWindowBlurRestore() {
+        mainHandler.removeCallbacks(finishWindowBlurRestore)
+        pendingWindowBlurRestore = null
+        releasedModeForPendingBlur = false
     }
 
     private fun applyHeadsup(orig: SessionState) {
@@ -147,16 +204,23 @@ class GameSession @Inject constructor(
         if (isRegistered(sessionName)) return
         if (!tryUnregister()) return
 
+        val pendingBlur = pendingWindowBlurRestore
         SessionOptions.start(context, sessionName)
         val saved = SessionState(
             packageName = sessionName,
             userId = context.userId,
             preferredMode = SessionOptions.savedMode(context, sessionName),
+            disableWindowBlurs = pendingBlur?.disableWindowBlurs,
+            ownsWindowBlurs = pendingBlur?.ownsWindowBlurs == true,
             suspended = true,
         )
         // Commit original values and ownership before each system setting is changed.
         state = saved
         liveState = saved
+        if (pendingBlur != null) {
+            pendingWindowBlurRestore = saved
+            releasedModeForPendingBlur = false
+        }
         SessionOptions.setSuspended(context, true)
     }
 
@@ -353,8 +417,8 @@ class GameSession @Inject constructor(
         applyOptions()
     }
 
-    private fun releaseEffects(orig: SessionState) {
-        if (orig.ownsWindowBlurs) restoreWindowBlurs(orig)
+    private fun releaseEffects(orig: SessionState, deferWindowBlurs: Boolean = true) {
+        if (orig.ownsWindowBlurs) restoreWindowBlurs(orig, deferWindowBlurs)
         systemSettings.gestureLock = false
         systemSettings.bypassChargeEnabled = false
         systemSettings.stayAwake = false
@@ -407,7 +471,10 @@ class GameSession @Inject constructor(
         suspendModeJob?.cancel()
         if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return false
         if (isCleaningUpMode()) return false
-        val orig = liveState?.copy() ?: state?.copy()
+        if (releasedModeForPendingBlur) return true
+        // A journal loaded after process death must restore immediately.
+        val inProcessState = liveState ?: pendingWindowBlurRestore
+        val orig = inProcessState ?: state
         liveState = null
         gameBlursOff = false
         SessionOptions.end(context)
@@ -418,7 +485,7 @@ class GameSession @Inject constructor(
         TouchSensitivitySettings.restoreDefaults(context)
         if (orig == null) return true
         check(orig.userId == null || orig.userId == context.userId) { "Session recovery user mismatch" }
-        releaseEffects(orig)
+        releaseEffects(orig, deferWindowBlurs = inProcessState != null)
         val userId = orig.userId ?: context.userId
         cleanupJobs[userId] = modeScope.launch {
             try {
@@ -429,7 +496,10 @@ class GameSession @Inject constructor(
                 }
                 if (result != Result.OK) Log.w(TAG, "Unable to release mode for ${orig.packageName}: $result")
                 // Only UNAVAILABLE is safe to retry via the next recovery or attachment.
-                if (result != Result.UNAVAILABLE) state = null
+                if (result != Result.UNAVAILABLE) {
+                    // Keep the journal until the pending blur value has been written.
+                    if (orig.ownsWindowBlurs) releasedModeForPendingBlur = true else state = null
+                }
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Unable to finish session recovery", e)
             } finally {
@@ -442,6 +512,10 @@ class GameSession @Inject constructor(
 
     companion object {
         private const val TAG = "SessionRecovery"
+        private const val ACTION_OVERVIEW_VISIBILITY_CHANGED =
+            "io.chaldeaprjkt.gamespace.action.OVERVIEW_VISIBILITY_CHANGED"
+        private const val KEY_VISIBLE = "visible"
+        private const val WINDOW_BLUR_RESTORE_TIMEOUT_MS = 30_000L
         private const val SUSPEND_RETRY_MS = 5_000L
         private val modeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val cleanupJobs = mutableMapOf<Int, Job>()
