@@ -21,7 +21,6 @@
 
 package io.chaldeaprjkt.gamespace.gamebar
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
@@ -36,7 +35,6 @@ import android.telephony.TelephonyManager
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -112,7 +110,7 @@ class CallListener @Inject constructor(
             phoneStateListener,
             PhoneStateListener.LISTEN_NONE
         )
-        dismissRingerOverlay(immediate = true)
+        dismissRingerOverlay()
     }
 
     private fun handleIncomingCall(incomingNumber: String) {
@@ -246,9 +244,6 @@ class CallListener @Inject constructor(
                                 },
                                 onDismiss = { dismissRingerOverlay() },
                                 alignRight = sidebarX < 0,
-                                onDismissAnimation = {
-                                    delay(0)
-                                },
                                 callerPhoto = callerPhoto,
                             )
                         }
@@ -260,7 +255,7 @@ class CallListener @Inject constructor(
         isOverlayShowing = true
     }
 
-    private fun dismissRingerOverlay(immediate: Boolean = false) {
+    private fun dismissRingerOverlay() {
         val overlay = ringerOverlay ?: return
         try {
             windowManager.removeView(overlay)
@@ -299,7 +294,6 @@ fun CallOverlay(
     onReject: () -> Unit,
     onDismiss: () -> Unit,
     alignRight: Boolean,
-    onDismissAnimation: suspend () -> Unit,
     callerPhoto: ImageBitmap? = null
 ) {
     var isVisible by remember { mutableStateOf(false) }
@@ -339,14 +333,12 @@ fun CallOverlay(
         label = "button_press"
     )
 
-    var showPhoto by remember { mutableStateOf(false) }
     var acceptAlpha by remember { mutableStateOf(1f) }
     var photoAlpha by remember { mutableStateOf(0f) }
 
     LaunchedEffect(Unit) {
         isVisible = true
         while (isVisible) {
-            showPhoto = false
             acceptAlpha = 1f
             photoAlpha = 0f
             delay(1500)
@@ -356,7 +348,6 @@ fun CallOverlay(
                 targetValue = 0f,
                 animationSpec = tween(500)
             ) { value, _ -> acceptAlpha = value }
-            showPhoto = true
 
             animate(
                 initialValue = 0f,
@@ -377,8 +368,6 @@ fun CallOverlay(
     LaunchedEffect(isDismissing) {
         if (isDismissing) {
             isVisible = false
-            delay(250)
-            onDismissAnimation()
         }
     }
 
