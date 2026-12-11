@@ -24,9 +24,6 @@ package io.chaldeaprjkt.gamespace.gamebar
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
-import android.media.AudioSystem
 import android.net.Uri
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
@@ -70,15 +67,12 @@ class CallListener @Inject constructor(
     @ApplicationContext private val context: Context,
     private val appSettings: AppSettings,
 ) {
-    private val audioManager = context.getSystemService(AudioManager::class.java)!!
     private val telephonyManager = context.getSystemService(TelephonyManager::class.java)!!
     private val telecomManager = context.getSystemService(TelecomManager::class.java)!!
     private val windowManager = context.getSystemService(WindowManager::class.java)!!
 
     private val callsMode get() = appSettings.callsMode
     private val callOverlayEnabled get() = appSettings.callOverlayEnabled
-
-    private var previousAudioMode = audioManager.mode
 
     private var ringerOverlay: ComposeView? = null
 
@@ -88,14 +82,13 @@ class CallListener @Inject constructor(
             val number = incomingNumber.orEmpty()
             when (state) {
                 TelephonyManager.CALL_STATE_RINGING -> handleIncomingCall(number)
-                TelephonyManager.CALL_STATE_OFFHOOK -> handleOffhookState()
-                TelephonyManager.CALL_STATE_IDLE -> handleIdleState()
+                TelephonyManager.CALL_STATE_OFFHOOK,
+                TelephonyManager.CALL_STATE_IDLE -> dismissRingerOverlay()
             }
         }
     }
 
     fun init() {
-        previousAudioMode = audioManager.mode
         @Suppress("DEPRECATION")
         telephonyManager.listen(
             phoneStateListener,
@@ -138,39 +131,6 @@ class CallListener @Inject constructor(
 
         if (callOverlayEnabled) {
             showRingerOverlay(incomingNumber)
-        }
-    }
-
-    private fun handleOffhookState() {
-        dismissRingerOverlay()
-
-        if (callsMode == 0 || callsMode == 2) return
-
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        if (isHeadsetPluggedIn()) {
-            audioManager.isSpeakerphoneOn = false
-            AudioSystem.setForceUse(AudioSystem.FOR_COMMUNICATION, AudioSystem.FORCE_NONE)
-        } else {
-            audioManager.isSpeakerphoneOn = true
-            AudioSystem.setForceUse(AudioSystem.FOR_COMMUNICATION, AudioSystem.FORCE_SPEAKER)
-        }
-    }
-
-    private fun handleIdleState() {
-        dismissRingerOverlay()
-
-        if (callsMode == 0 || callsMode == 2) return
-
-        audioManager.mode = previousAudioMode
-        AudioSystem.setForceUse(AudioSystem.FOR_COMMUNICATION, AudioSystem.FORCE_NONE)
-    }
-
-    private fun isHeadsetPluggedIn(): Boolean {
-        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        return devices.any {
-            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
         }
     }
 
@@ -234,7 +194,6 @@ class CallListener @Inject constructor(
                             CallOverlay(
                                 onAccept = {
                                     telecomManager.acceptRingingCall()
-                                    handleOffhookState()
                                     dismissRingerOverlay()
                                 },
                                 onReject = {
