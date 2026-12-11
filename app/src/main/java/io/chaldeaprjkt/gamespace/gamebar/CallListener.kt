@@ -81,7 +81,6 @@ class CallListener @Inject constructor(
     private var previousAudioMode = audioManager.mode
 
     private var ringerOverlay: ComposeView? = null
-    private var isOverlayShowing = false
 
     @Suppress("DEPRECATION")
     private val phoneStateListener = object : PhoneStateListener() {
@@ -195,7 +194,7 @@ class CallListener @Inject constructor(
     }
 
     private fun showRingerOverlay(incomingNumber: String) {
-        if (isOverlayShowing) return
+        if (ringerOverlay != null) return
 
         val sidebarX = appSettings.x
 
@@ -218,7 +217,7 @@ class CallListener @Inject constructor(
 
         val callerPhoto = loadContactPhoto(context, incomingNumber)
 
-        ringerOverlay = ComposeView(context).apply {
+        val overlay = ComposeView(context).apply {
             repeatWhenAttached {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     setViewCompositionStrategy(
@@ -251,8 +250,8 @@ class CallListener @Inject constructor(
                 }
             }
         }
-        windowManager.addView(ringerOverlay, layoutParams)
-        isOverlayShowing = true
+        windowManager.addView(overlay, layoutParams)
+        ringerOverlay = overlay
     }
 
     private fun dismissRingerOverlay() {
@@ -263,7 +262,6 @@ class CallListener @Inject constructor(
 
         }
         ringerOverlay = null
-        isOverlayShowing = false
     }
 
     private fun loadContactPhoto(context: Context, phoneNumber: String): ImageBitmap? {
