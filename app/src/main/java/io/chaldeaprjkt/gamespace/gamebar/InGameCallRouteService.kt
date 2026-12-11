@@ -69,7 +69,7 @@ class InGameCallRouteService : Hilt_InGameCallRouteService() {
     private fun decide(call: Call) {
         if (call !in undecidedCalls) return
         val autoAnswerInGame =
-            ThreeFingerStateService.gamePackage != null && appSettings.callsMode == 1
+            SessionService.gamePackage != null && appSettings.callsMode == 1
         when (inGameCallRoute(call.details.state, callAudioState?.route, autoAnswerInGame)) {
             InGameCallRoute.UNDECIDED -> return
             InGameCallRoute.KEEP -> Unit

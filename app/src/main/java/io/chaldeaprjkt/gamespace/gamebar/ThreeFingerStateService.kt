@@ -42,7 +42,7 @@ class ThreeFingerStateService : Hilt_ThreeFingerStateService() {
 
     private fun reply(target: Messenger?) {
         target ?: return
-        val game = gamePackage
+        val game = SessionService.gamePackage
         val data = Bundle().apply {
             putString(KEY_GAME_PACKAGE, game)
             putBoolean(KEY_SUPPRESSED, game != null && appSettings.noThreeScreenshot)
@@ -65,15 +65,6 @@ class ThreeFingerStateService : Hilt_ThreeFingerStateService() {
         private const val MSG_STATE = 2
         private const val KEY_SUPPRESSED = "suppressed"
         private const val KEY_GAME_PACKAGE = "game_package"
-
-        @Volatile
-        var gamePackage: String? = null
-            private set
-
-        fun update(context: Context, game: String?) {
-            gamePackage = game
-            notifyChanged(context)
-        }
 
         fun notifyChanged(context: Context) {
             context.sendBroadcastAsUser(

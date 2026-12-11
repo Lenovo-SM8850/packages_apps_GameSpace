@@ -59,9 +59,8 @@ class SessionService : Hilt_SessionService() {
     @Inject lateinit var tileRepository: TileRepository
     @Inject lateinit var gson: Gson
 
-    private var currentPackage: String? = null
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == AppSettings.KEY_3SCREENSHOT_DISABLE && currentPackage != null) {
+        if (key == AppSettings.KEY_3SCREENSHOT_DISABLE && gamePackage != null) {
             ThreeFingerStateService.notifyChanged(this)
         }
     }
@@ -95,7 +94,7 @@ class SessionService : Hilt_SessionService() {
 
         refreshRateLock = RefreshRateLock(this, windowManager)
         tileRepository.onRefreshRateLockChanged = { rate ->
-            if (currentPackage != null) refreshRateLock.apply(rate)
+            if (gamePackage != null) refreshRateLock.apply(rate)
         }
 
         mapperController = MapperController(
@@ -142,18 +141,18 @@ class SessionService : Hilt_SessionService() {
     }
 
     private fun startGameSession(packageName: String) {
-        if (currentPackage == packageName) {
+        if (gamePackage == packageName) {
             Log.d(TAG, "Session already active for $packageName")
             return
         }
         
-        if (currentPackage != null) {
+        if (gamePackage != null) {
             stopGameSession()
         }
         
         Log.i(TAG, "Starting game session for $packageName")
-        currentPackage = packageName
-        ThreeFingerStateService.update(this, packageName)
+        gamePackage = packageName
+        ThreeFingerStateService.notifyChanged(this)
         
         session.unregister()
         session.register(packageName)
@@ -178,8 +177,8 @@ class SessionService : Hilt_SessionService() {
         callListener.destroy()
         restoreAutoDnd()
 
-        currentPackage = null
-        ThreeFingerStateService.update(this, null)
+        gamePackage = null
+        ThreeFingerStateService.notifyChanged(this)
     }
 
     private fun applyAutoDnd() {
@@ -231,5 +230,9 @@ class SessionService : Hilt_SessionService() {
         const val TAG = "SessionService"
         const val ACTION_START = "game_start"
         const val EXTRA_PACKAGE_NAME = "package_name"
+
+        @Volatile
+        var gamePackage: String? = null
+            private set
     }
 }
