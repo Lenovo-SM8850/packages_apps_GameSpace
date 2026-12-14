@@ -335,6 +335,7 @@ class SessionService : Hilt_SessionService() {
         sidebar.onGameTaskVisibilityChanged = {
             publishTouchPolicy()
             updateDanmakuVisibility()
+            updateAspectRatioGesture()
         }
         sidebar.onCreate()
         startStatus = SessionStatusOverlay(this, windowManager) { sidebar.openDashboard() }
@@ -486,11 +487,18 @@ class SessionService : Hilt_SessionService() {
         sidebar.setGameVisible(show)
         tileRepository.setScreenshotSessionVisible(show)
         publishTouchPolicy()
-        aspectRatioGesture.setGameVisible(show)
+        updateAspectRatioGesture()
         updateDanmakuVisibility()
         callListener.setGameVisible(show)
         publishSessionStatus()
         startStatus.setGameVisible(show)
+    }
+
+    // The touch-consuming bands only belong over a fullscreen game task.
+    private fun updateAspectRatioGesture() {
+        if (!::aspectRatioGesture.isInitialized) return
+        aspectRatioGesture.setGameVisible(frameworkGameVisible && gamePackage != null &&
+            !suspended && sidebar.gameTaskFullscreen)
     }
 
     private fun updateDanmakuVisibility() {
@@ -522,8 +530,9 @@ class SessionService : Hilt_SessionService() {
     }
 
     private fun publishTouchPolicy() {
+        // Split screen and windows share the panel with other apps: no game touch tuning.
         val active = frameworkGameVisible && gamePackage != null && !suspended &&
-            sidebar.gameTaskFullscreenVisible
+            sidebar.gameTaskFullscreen
         TouchPolicySession.publish(this, if (active) gamePackage else null)
     }
 
