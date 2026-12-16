@@ -94,6 +94,7 @@ import io.github.miner7222.gamespace.gamebar.DashboardDetailSheet
 import io.github.miner7222.gamespace.gamebar.MediaVolumeController
 import io.github.miner7222.gamespace.gamebar.RecordingPhase
 import io.github.miner7222.gamespace.gamebar.RecordingState
+import io.github.miner7222.gamespace.gamebar.CrosshairSheet
 import io.github.miner7222.gamespace.gamebar.PerfOverlaySheet
 import io.github.miner7222.gamespace.gamebar.TouchSensitivitySheet
 import io.github.miner7222.gamespace.gamebar.overlayBorder
@@ -299,6 +300,8 @@ fun GamePanelCard(
                         TouchSensitivitySheet(onDismiss = { dialogTile = null })
                     } else if (tile.id == "fps_info") {
                         PerfOverlaySheet(onDismiss = { dialogTile = null })
+                    } else if (tile.id == "crosshair") {
+                        CrosshairSheet(tileRepository.crosshairSettings, onDismiss = { dialogTile = null })
                     } else {
                         DashboardOptionSheet(tile, onDismiss = { dialogTile = null })
                     }
@@ -631,7 +634,7 @@ private fun DashboardGrid(tiles: List<TileAction>, columns: Int, tablet: Boolean
                 row.forEach { tile -> key(tile.id) {
                     TileButton(tile, Modifier.weight(1f), tablet, compact, height, recording,
                         onClick = { onTile(tile) }, onDefault = onDefault,
-                        onDetail = if (tile.id == "fps_info" || tile.togglesLastChoice) ({ onDetail(tile) })
+                        onDetail = if (tile.id == "fps_info" || tile.id == "crosshair" || tile.togglesLastChoice) ({ onDetail(tile) })
                             else null)
                 } }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }

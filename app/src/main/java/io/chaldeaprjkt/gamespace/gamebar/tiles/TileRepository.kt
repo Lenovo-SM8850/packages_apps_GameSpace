@@ -385,6 +385,8 @@ class TileRepository @Inject constructor(
     private val gestureState = mutableStateOf(false)
     private val penInputState = mutableStateOf(false)
     private val touchSensitivityRevision = mutableIntStateOf(0)
+    private var crosshairGame: String? = null
+    private val crosshairState = mutableStateOf(false)
     private val wifiLowLatencyState = mutableStateOf(false)
     private val ringerState = mutableStateOf(AudioManager.RINGER_MODE_NORMAL)
     private val bypassChargeState = mutableStateOf(systemSettings.bypassChargeEnabled)
@@ -402,6 +404,8 @@ class TileRepository @Inject constructor(
             AppSettings.KEY_DANMAKU_NOTIFICATION_MODE ->
                 notificationState.value = (appSettings.inGameOptions.current(GameOption.DANMAKU) == 1)
             "show_fps" -> isFpsInfoVisible.value = appSettings.showFps
+            AppSettings.KEY_CROSSHAIR_GAMES ->
+                crosshairState.value = appSettings.isCrosshairEnabled(crosshairGame)
         }
     }
     private val stateHandler = Handler(Looper.getMainLooper())
@@ -436,6 +440,9 @@ class TileRepository @Inject constructor(
         isFpsInfoVisible.value = enabled
         appSettings.showFps = enabled
     }
+
+    /** The settings instance the crosshair page edits, so it shares the editing flag with the session. */
+    val crosshairSettings: AppSettings get() = appSettings
 
     fun init(platform: AxPlatformClient) {
         this.platform = platform
@@ -486,6 +493,8 @@ class TileRepository @Inject constructor(
     }
 
     fun onGameStart(packageName: String) {
+        crosshairGame = packageName
+        crosshairState.value = appSettings.isCrosshairEnabled(packageName)
         aspectRatioTile.onGameStart(packageName)
         frameInterpTile.onGameStart(packageName)
         superResolutionTile.onGameStart(packageName)
@@ -498,6 +507,8 @@ class TileRepository @Inject constructor(
     }
 
     fun onGameStop() {
+        crosshairGame = null
+        crosshairState.value = false
         aspectRatioTile.onGameStop()
         frameInterpTile.onGameStop()
         superResolutionTile.onGameStop()
@@ -519,6 +530,7 @@ class TileRepository @Inject constructor(
         ) == 1
         bypassChargeState.value = systemSettings.bypassChargeEnabled
         isFpsInfoVisible.value = appSettings.showFps
+        crosshairState.value = appSettings.isCrosshairEnabled(crosshairGame)
         gestureState.value = systemSettings.gestureLock
         penInputState.value = TouchSensitivitySettings.penInput(context)
         touchSensitivityRevision.intValue++
@@ -671,7 +683,7 @@ class TileRepository @Inject constructor(
     }
 
     companion object {
-        private const val TILE_ORDER_VERSION = 2
+        private const val TILE_ORDER_VERSION = 3
         private const val RINGER_NO_CHANGE = 3
         private val DEFAULT_MAIN_ORDER = listOf(
             AxPlatformClient.FEATURE_SCREENSHOT, AxPlatformClient.FEATURE_SCREEN_RECORD,
@@ -681,7 +693,7 @@ class TileRepository @Inject constructor(
         )
         private val DEFAULT_MORE_ORDER = listOf(
             "pen_input", AxPlatformClient.FEATURE_WIFI, AxPlatformClient.FEATURE_BLUETOOTH,
-            "frame_interpolation", "super_resolution",
+            "frame_interpolation", "super_resolution", "crosshair",
         )
     }
 
@@ -1024,6 +1036,21 @@ class TileRepository @Inject constructor(
                 icon = R.drawable.materialsymbols_ic_bar_chart_rounded_filled,
                 state = isFpsInfoVisible,
                 setter = { setFpsInfoEnabled(it) }
+            )
+        )
+
+        add(
+            ToggleableTile(
+                id = "crosshair",
+                category = TileCategory.GAME_TOOLS,
+                label = context.getString(R.string.tile_crosshair),
+                icon = R.drawable.materialsymbols_ic_point_scan_rounded_filled,
+                state = crosshairState,
+                setter = { enabled ->
+                    // Remembered for the running game only; another game keeps its own choice.
+                    crosshairGame?.let { appSettings.setCrosshairEnabled(it, enabled) }
+                    crosshairState.value = appSettings.isCrosshairEnabled(crosshairGame)
+                }
             )
         )
 

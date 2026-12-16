@@ -195,6 +195,11 @@ class GameSidebar(
     private val statsOverlay by lazy {
         StatsOverlay(context, wm, handler, appSettings, fpsTextState)
     }
+    private val crosshair = CrosshairController(context, wm, appSettings)
+    // Held strongly because the preference store keeps its listeners weakly.
+    private val crosshairListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key?.startsWith(AppSettings.KEY_CROSSHAIR_PREFIX) == true) updateCrosshairVisibility()
+    }
     private val edgeSwipeMonitor = EdgeSwipeMonitor(context) { revealHandle() }
     // Held strongly because the preference store keeps its listeners weakly.
     private val autoHideListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -372,6 +377,15 @@ class GameSidebar(
     private fun updateStatsOverlayVisibility() {
         statsOverlay.setVisible(showFpsState.value && sessionActive && gameVisible && gameTaskFullscreenVisible && barReady &&
             !shouldClose && !gameTaskHidden && !screenshotInProgress && !mapperEditing && !panelShowing)
+        updateCrosshairVisibility()
+    }
+
+    // The crosshair stays up with the panel open; the screenshot and the mapper editor hide it.
+    private fun updateCrosshairVisibility() {
+        val allowed = sessionActive && gameVisible && gameTaskFullscreen && !shouldClose &&
+            !gameTaskHidden && !screenshotInProgress && !mapperEditing
+        val wanted = appSettings.isCrosshairEnabled(gamePackage) || appSettings.crosshairEditing
+        crosshair.update(allowed && wanted)
     }
 
     private fun updateFpsText(fps: Float) {
@@ -567,6 +581,8 @@ class GameSidebar(
         updateFullscreenVisibility(false)
         handleHidden = false
         appSettings.registerPreferenceListener(autoHideListener)
+        appSettings.registerPreferenceListener(crosshairListener)
+        appSettings.crosshairEditingListener = { updateCrosshairVisibility() }
         gamePackage = packageName
         fpsTextState.value = ""
         sessionTaskId = taskId
@@ -599,6 +615,10 @@ class GameSidebar(
         handleHidden = false
         edgeSwipeMonitor.stop()
         appSettings.unregisterPreferenceListener(autoHideListener)
+        appSettings.unregisterPreferenceListener(crosshairListener)
+        appSettings.crosshairEditingListener = null
+        appSettings.crosshairEditing = false
+        crosshair.hide()
         statsOverlay.setVisible(false)
         handler.removeCallbacks(attachGameBar)
         handler.removeCallbacks(firstPaint)
@@ -733,6 +753,7 @@ class GameSidebar(
     private fun removePanelAndRestoreCircle() {
         if (!panelShowing) return
         panelShowing = false
+        appSettings.crosshairEditing = false
         notifyUiBlocking()
 
         brightnessInteractor.dispose()
@@ -757,6 +778,7 @@ class GameSidebar(
     private fun forceRemovePanel() {
         if (!panelShowing) return
         panelShowing = false
+        appSettings.crosshairEditing = false
         notifyUiBlocking()
         panelDismissing.value = true
 

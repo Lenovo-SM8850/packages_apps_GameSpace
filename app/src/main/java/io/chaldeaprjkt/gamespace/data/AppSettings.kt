@@ -77,6 +77,59 @@ class AppSettings @Inject constructor(private val context: Context) {
         db.edit().putInt("${key}_x", x).putInt("${key}_y", y).apply()
     }
 
+    // The crosshair's look is global; whether it shows is remembered for each game.
+    var crosshairStyle: Int
+        get() = db.getInt(KEY_CROSSHAIR_STYLE, 0)
+        set(value) = db.edit().putInt(KEY_CROSSHAIR_STYLE, value).apply()
+
+    var crosshairSize: Int
+        get() = db.getInt(KEY_CROSSHAIR_SIZE, 36)
+        set(value) = db.edit().putInt(KEY_CROSSHAIR_SIZE, value).apply()
+
+    var crosshairColor: Int
+        get() = db.getInt(KEY_CROSSHAIR_COLOR, 0xFF00FF00.toInt())
+        set(value) = db.edit().putInt(KEY_CROSSHAIR_COLOR, value).apply()
+
+    var crosshairOpacity: Float
+        get() = db.getFloat(KEY_CROSSHAIR_OPACITY, 1f)
+        set(value) = db.edit().putFloat(KEY_CROSSHAIR_OPACITY, value).apply()
+
+    var crosshairOffsetX: Int
+        get() = db.getInt(KEY_CROSSHAIR_OFFSET_X, 0)
+        set(value) = db.edit().putInt(KEY_CROSSHAIR_OFFSET_X, value).apply()
+
+    var crosshairOffsetY: Int
+        get() = db.getInt(KEY_CROSSHAIR_OFFSET_Y, 0)
+        set(value) = db.edit().putInt(KEY_CROSSHAIR_OFFSET_Y, value).apply()
+
+    fun isCrosshairEnabled(packageName: String?): Boolean =
+        packageName != null && packageName in crosshairGames
+
+    fun setCrosshairEnabled(packageName: String, enabled: Boolean) {
+        val games = crosshairGames.toMutableSet()
+        if (if (enabled) games.add(packageName) else games.remove(packageName)) {
+            db.edit().putStringSet(KEY_CROSSHAIR_GAMES, games).apply()
+        }
+    }
+
+    // A set returned by the preference store must not be modified, so keep a copy.
+    private val crosshairGames: Set<String>
+        get() = db.getStringSet(KEY_CROSSHAIR_GAMES, null)?.toSet() ?: emptySet()
+
+    /**
+     * Held only while the crosshair page is open, so the crosshair shows on the game while it is
+     * adjusted. It is never saved.
+     */
+    @Volatile
+    var crosshairEditing: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            crosshairEditingListener?.invoke()
+        }
+
+    var crosshairEditingListener: (() -> Unit)? = null
+
     var noAutoBrightness
         get() = db.getBoolean(KEY_AUTO_BRIGHTNESS_DISABLE, true)
         set(it) = db.edit().putBoolean(KEY_AUTO_BRIGHTNESS_DISABLE, it).apply()
@@ -207,5 +260,13 @@ class AppSettings @Inject constructor(private val context: Context) {
         const val KEY_AUTO_DND = "gamespace_auto_dnd"
         const val KEY_WIFI_LOW_LATENCY = "gamespace_wifi_low_latency"
         const val KEY_PULSE_BASS_DISABLE = "gamespace_pulse_bass_haptics_disabled"
+        const val KEY_CROSSHAIR_PREFIX = "crosshair_"
+        const val KEY_CROSSHAIR_GAMES = "crosshair_games"
+        const val KEY_CROSSHAIR_STYLE = "crosshair_style"
+        const val KEY_CROSSHAIR_SIZE = "crosshair_size"
+        const val KEY_CROSSHAIR_COLOR = "crosshair_color"
+        const val KEY_CROSSHAIR_OPACITY = "crosshair_opacity"
+        const val KEY_CROSSHAIR_OFFSET_X = "crosshair_offset_x"
+        const val KEY_CROSSHAIR_OFFSET_Y = "crosshair_offset_y"
     }
 }
