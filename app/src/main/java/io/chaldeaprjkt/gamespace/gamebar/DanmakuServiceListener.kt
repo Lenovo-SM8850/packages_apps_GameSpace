@@ -54,7 +54,7 @@ class DanmakuServiceListener : NotificationListenerService() {
             if (sbn.isClearable && !sbn.isOngoing) {
                 val danmakuText = extractDanmakuText(sbn)
                 if (danmakuText.isNotBlank()) {
-                    postedNotifications[danmakuText] = System.currentTimeMillis()
+                    track(danmakuText)
                 }
             }
         }
@@ -71,7 +71,7 @@ class DanmakuServiceListener : NotificationListenerService() {
 
         if (danmakuText.isNotBlank()) {
             if (!postedNotifications.containsKey(danmakuText)) {
-                postedNotifications[danmakuText] = System.currentTimeMillis()
+                track(danmakuText)
                 if (isActiveListener()) service.showNotificationAsOverlay(danmakuText)
             }
         }
@@ -83,6 +83,13 @@ class DanmakuServiceListener : NotificationListenerService() {
         if (danmakuText.isNotBlank()) {
             postedNotifications.remove(danmakuText)
         }
+    }
+
+    private fun track(text: String) {
+        if (text !in postedNotifications && postedNotifications.size >= NOTIFICATIONS_MAX_CACHED) {
+            postedNotifications.minByOrNull { it.value }?.let { postedNotifications.remove(it.key) }
+        }
+        postedNotifications[text] = System.currentTimeMillis()
     }
 
     private fun isAllowedByInterruptionFilter(sbn: StatusBarNotification): Boolean {
