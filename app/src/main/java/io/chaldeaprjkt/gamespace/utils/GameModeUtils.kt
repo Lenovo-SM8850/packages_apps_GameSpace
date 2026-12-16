@@ -335,6 +335,7 @@ class GameModeUtils @Inject constructor(private val context: Context) {
         private const val TUNING_MODES = "modes"
 
         fun Context.describeGameMode(mode: Int) =
-            resources.getStringArray(R.array.game_mode_names)[mode] ?: resources.getString(R.string.game_mode_unsupported)
+            resources.getStringArray(R.array.game_mode_names).getOrNull(mode)
+                ?: resources.getString(R.string.game_mode_unsupported)
     }
 }
