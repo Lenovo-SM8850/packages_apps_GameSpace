@@ -98,6 +98,7 @@ class GameSidebar(
     private val platform: AxPlatformClient,
     private val mapperController: MapperController,
     private val mediaVolume: MediaVolumeController,
+    private val music: MusicController,
 ) {
     /** Called when the pill, the panel or the mapper editor starts or stops covering the game. */
     var onUiBlockingChanged: ((Boolean) -> Unit)? = null
@@ -932,7 +933,7 @@ class GameSidebar(
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
                 GamePanelCard(interactor = brightnessInteractor, fpsInteractor = fpsInteractor, apps = apps,
                     gameModeUtils = gameModeUtils, systemSettings = settings, tileRepository = tileRepository,
-                    mediaVolume = mediaVolume, gamePackage = packageName,
+                    mediaVolume = mediaVolume, music = music, gamePackage = packageName,
                     onDismiss = { forceRemovePanel() }, panelWidth = width, maxHeight = height,
                     onEditingChanged = { editingPanel = it }, initialGraphExpanded = initialGraphExpanded)
             }

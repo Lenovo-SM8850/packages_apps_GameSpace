@@ -100,6 +100,7 @@ class SessionService : Hilt_SessionService() {
     @Inject lateinit var fpsInteractor: FpsInteractor
     @Inject lateinit var tileRepository: TileRepository
     @Inject lateinit var mediaVolume: MediaVolumeController
+    @Inject lateinit var music: MusicController
     @Inject lateinit var aspectRatioTile: GameAspectRatioTile
     @Inject lateinit var frameInterpTile: GameFrameInterpTile
     @Inject lateinit var superResolutionTile: GameSuperResolutionTile
@@ -331,6 +332,7 @@ class SessionService : Hilt_SessionService() {
             platform = platform,
             mapperController = mapperController,
             mediaVolume = mediaVolume,
+            music = music,
         )
         sidebar.onGameTaskVisibilityChanged = {
             publishTouchPolicy()
@@ -918,6 +920,7 @@ class SessionService : Hilt_SessionService() {
         callListener.onCallActiveChanged = null
         tileRepository.dispose()
         mediaVolume.dispose()
+        music.unregister()
         danmakuService.destroy()
         screenSampler.destroy()
         super.onDestroy()

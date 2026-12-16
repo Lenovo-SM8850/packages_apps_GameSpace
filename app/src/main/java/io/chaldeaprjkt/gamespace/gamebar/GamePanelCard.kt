@@ -120,6 +120,7 @@ fun GamePanelCard(
     systemSettings: SystemSettings,
     tileRepository: TileRepository,
     mediaVolume: MediaVolumeController,
+    music: MusicController,
     gamePackage: String,
     onDismiss: () -> Unit,
     panelWidth: Dp,
@@ -206,6 +207,10 @@ fun GamePanelCard(
             dialogTile = tile
         }
     }
+    DisposableEffect(music, gamePackage) {
+        music.register(gamePackage)
+        onDispose { music.unregister() }
+    }
     val recording by tileRepository.recordingState.collectAsState()
     val tiles = tileRepository.tiles
     val scroll = rememberScrollState()
@@ -273,7 +278,12 @@ fun GamePanelCard(
                                         onDefault = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) },
                                         onDetail = { dialogTile = it })
                                 }
-                            } else if (tiles.size > mainCount) {
+                                // Last in the scrolling body, so no tile moves when media starts or stops.
+                                MusicRow(music, Modifier.padding(top = 8.dp))
+                            } else {
+                                MusicRow(music, Modifier.padding(top = if (compact) 6.dp else 8.dp))
+                            }
+                            if (!tablet && tiles.size > mainCount) {
                                 HorizontalDivider(Modifier.padding(top = if (compact) 6.dp else 8.dp))
                                 MoreRow(tiles.size - mainCount, moreExpanded, onToggle = { moreExpanded = !moreExpanded })
                                 if (moreExpanded) {

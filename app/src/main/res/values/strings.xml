@@ -238,6 +238,10 @@
     <string name="dashboard_apps">Apps</string>
     <string name="dashboard_expanded">Expanded</string>
     <string name="dashboard_collapsed">Collapsed</string>
+    <string name="music_previous">Previous</string>
+    <string name="music_play">Play</string>
+    <string name="music_pause">Pause</string>
+    <string name="music_next">Next</string>
     <string name="dashboard_fps">%1$d FPS</string>
     <string name="dashboard_fps_graph">%1$d frames per second, show graph</string>
     <string name="dashboard_wifi">Wi-Fi connected</string>
