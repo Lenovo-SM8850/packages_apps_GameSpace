@@ -392,7 +392,8 @@ class GameSidebar(
     private fun updateFpsText(fps: Float) {
         if (sessionActive && !shouldClose && ::gameBarView.isInitialized &&
             gameBarView.isAttachedToWindow) {
-            fpsTextState.value = DecimalFormat("#").apply {
+            // An idle game shows the same dash as no reading yet
+            fpsTextState.value = if (fps < FpsInteractor.IDLE_FPS) "" else DecimalFormat("#").apply {
                 roundingMode = RoundingMode.HALF_EVEN
             }.format(fps)
         }

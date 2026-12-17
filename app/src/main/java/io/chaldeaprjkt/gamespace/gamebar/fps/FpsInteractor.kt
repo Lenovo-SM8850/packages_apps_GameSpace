@@ -37,8 +37,16 @@ class FpsInteractor @Inject constructor(context: Context) {
     private val _dynamicMaxFps = MutableStateFlow(60f)
     val dynamicMaxFps: StateFlow<Float> get() = _dynamicMaxFps
     val maxRefreshRate: Float get() = wm.defaultDisplay?.mode?.refreshRate ?: 60f
+    private val _idle = MutableStateFlow(false)
+    /** True while the game draws nothing: a report under [IDLE_FPS] or none for [IDLE_TIMEOUT_MS]. */
+    val idle: StateFlow<Boolean> get() = _idle
 
     var onFpsChanged: ((Float) -> Unit)? = null
+    // SurfaceFlinger stops reporting once nothing is drawn
+    private val idleRunnable = Runnable {
+        _idle.value = true
+        onFpsChanged?.invoke(0f)
+    }
     private val buffer = ArrayDeque<Float>(100)
     private var callback: TaskFpsCallback? = null
     private var taskId = -1
@@ -55,11 +63,16 @@ class FpsInteractor @Inject constructor(context: Context) {
         _fpsHistory.value = emptyList()
         _dynamicMaxFps.value = 60f
         lastSample = 0L
+        // A new task has no reading yet; drop the previous task's number
+        onFpsChanged?.invoke(0f)
         val epoch = generation
         val listener = object : TaskFpsCallback() {
             override fun onFpsReported(fps: Float) {
                 handler.post {
                     if (epoch != generation || taskId != gameTaskId || !fps.isFinite()) return@post
+                    _idle.value = fps < IDLE_FPS
+                    handler.removeCallbacks(idleRunnable)
+                    handler.postDelayed(idleRunnable, IDLE_TIMEOUT_MS)
                     onFpsChanged?.invoke(fps)
                     val now = SystemClock.uptimeMillis()
                     if (now - lastSample < 1000) return@post
@@ -78,6 +91,7 @@ class FpsInteractor @Inject constructor(context: Context) {
         try {
             wm.registerTaskFpsCallback(gameTaskId, Runnable::run, listener)
             callback = listener
+            handler.postDelayed(idleRunnable, IDLE_TIMEOUT_MS)
         } catch (e: Exception) {
             taskId = -1
             Log.w("GameSpaceFps", "Cannot track task $gameTaskId", e)
@@ -86,8 +100,15 @@ class FpsInteractor @Inject constructor(context: Context) {
 
     fun dispose() {
         generation++
+        handler.removeCallbacks(idleRunnable)
+        _idle.value = false
         callback?.let { runCatching { wm.unregisterTaskFpsCallback(it) } }
         callback = null
         taskId = -1
+    }
+
+    companion object {
+        const val IDLE_FPS = 0.5f
+        private const val IDLE_TIMEOUT_MS = 1500L
     }
 }
