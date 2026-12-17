@@ -26,7 +26,6 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.hardware.display.ColorDisplayManager
 import android.media.AudioManager
-import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -44,7 +43,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.preference.PreferenceManager
-import com.android.axion.platform.AxPlatformClient
 import com.android.internal.util.ScreenshotHelper
 import io.chaldeaprjkt.gamespace.R
 import io.github.miner7222.gamespace.GameAspectRatioTile
@@ -211,12 +209,9 @@ class PlatformTile(
     override val icon: Int,
     override val kind: TileKind,
     override val category: TileCategory,
-    private val feature: String,
-    private val platform: AxPlatformClient,
+    override val label: String,
     override val sessionOption: GameOption? = null,
-    private val usePlatformLabel: Boolean = true,
-    private val readActive: (() -> Boolean)? = null,
-    private val toggleAction: (() -> Unit)? = null,
+    private val toggleAction: () -> Unit,
     private val readSavedDifference: () -> Boolean = { false },
     private val readResult: () -> TileActionResult? = { null },
     override val shortLabel: String? = null,
@@ -224,11 +219,9 @@ class PlatformTile(
     override val differsFromSaved: Boolean get() = readSavedDifference()
     override val actionResult: TileActionResult? get() = readResult()
     val activeState = mutableStateOf(false)
-    val labelState = mutableStateOf("")
     val availableState = mutableStateOf(false)
-    private val secondaryLabelState = mutableStateOf<String?>(null)
+    val secondaryLabelState = mutableStateOf<String?>(null)
 
-    override val label: String get() = labelState.value
     override val isEnabled: Boolean get() = kind == TileKind.TOGGLE && activeState.value
     override val isAvailable: Boolean get() = availableState.value
     override val valueLine: String? get() = secondaryLabelState.value
@@ -236,20 +229,7 @@ class PlatformTile(
 
     override fun toggle() {
         if (!isAvailable) return
-        toggleAction?.invoke() ?: platform.toggle(feature)
-    }
-
-    fun updateFromState(state: Bundle) {
-        activeState.value = readActive?.invoke() ?: when (feature) {
-            // QS highlights access, whereas the hook reports whether access is blocked.
-            AxPlatformClient.FEATURE_CAMERA_PRIVACY, AxPlatformClient.FEATURE_MIC_PRIVACY ->
-                !state.getBoolean("active", false)
-            AxPlatformClient.FEATURE_SCREEN_RECORD -> state.getBoolean("active", false)
-            else -> state.getBoolean("active", false)
-        }
-        secondaryLabelState.value = state.getString("secondaryLabel")?.takeIf { it.isNotBlank() }
-        val newLabel = AxPlatformClient.getLabel(state)
-        if (usePlatformLabel && !newLabel.isNullOrBlank()) labelState.value = newLabel
+        toggleAction()
     }
 }
 
@@ -264,7 +244,7 @@ class TileRepository @Inject constructor(
     private val superResolutionTile: GameSuperResolutionTile,
 ) {
     private val recording = RecordingStateController()
-    private lateinit var platform: AxPlatformClient
+    private val toggles = SystemToggles(context)
     private var listening = false
 
     private lateinit var defaultTiles: List<TileAction>
@@ -290,9 +270,7 @@ class TileRepository @Inject constructor(
     fun setWifiLowLatencyActive(active: Boolean) { mutableWifiLowLatencyActive.value = active }
 
     fun stopRecording() {
-        if (listening && recordingState.value.phase == RecordingPhase.ACTIVE) {
-            platform.setEnabled(AxPlatformClient.FEATURE_SCREEN_RECORD, false)
-        }
+        if (listening && recordingState.value.phase == RecordingPhase.ACTIVE) toggles.stopScreenRecord()
     }
 
     fun reportActionMessage(id: String, message: String) {
@@ -312,7 +290,7 @@ class TileRepository @Inject constructor(
             val capture = screenshotCapture
             screenshotCapture = null
             capture?.restoreOverlays?.invoke()
-            latestResults.remove(AxPlatformClient.FEATURE_SCREENSHOT)
+            latestResults.remove(Feature.SCREENSHOT)
             mutableScreenshotSuccess.value = null
         }
     }
@@ -321,7 +299,7 @@ class TileRepository @Inject constructor(
         if (!listening || !screenshotSessionVisible || screenshotCapture != null) return
         val capture = ScreenshotCapture(onScreenshotComplete)
         screenshotCapture = capture
-        onBeforePlatformAction?.invoke(AxPlatformClient.FEATURE_SCREENSHOT)
+        onBeforePlatformAction?.invoke(Feature.SCREENSHOT)
         mutableScreenshotSuccess.value = null
         stateHandler.postDelayed({
             if (screenshotCapture !== capture) return@postDelayed
@@ -342,26 +320,9 @@ class TileRepository @Inject constructor(
         screenshotCapture = null
         capture.restoreOverlays?.invoke()
         mutableScreenshotSuccess.value = successful
-        publishResult(AxPlatformClient.FEATURE_SCREENSHOT, TileActionResult(
+        publishResult(Feature.SCREENSHOT, TileActionResult(
             context.getString(if (successful) R.string.game_screenshot_saved
                 else R.string.game_screenshot_failed), successful))
-    }
-
-    private val platformListener = object : AxPlatformClient.Listener() {
-        override fun onStateChanged(key: String, state: Bundle) {
-            if (!listening || !::defaultTiles.isInitialized) return
-            if (supportedFeatures.isEmpty() || key in setOf(
-                    AxPlatformClient.KEY_BATTERY, AxPlatformClient.KEY_DOZE,
-                    AxPlatformClient.KEY_CONFIG, AxPlatformClient.FEATURE_AIRPLANE_MODE
-                )) {
-                refreshPlatformStates()
-            } else {
-                platformTiles.find { it.id == key }?.let {
-                    updatePlatformTile(it, state)
-                    rebuildAvailableTiles()
-                }
-            }
-        }
     }
 
     private val sessionRevision = mutableIntStateOf(0)
@@ -375,8 +336,6 @@ class TileRepository @Inject constructor(
 
     private val _tileOrder = mutableStateListOf<String>()
     private val preferredTileOrder = mutableListOf<String>()
-    private var supportedFeatures = emptySet<String>()
-    private var pendingDefaultOrder = false
     private val _availableTiles = mutableStateListOf<TileAction>()
     private val haloState = mutableStateOf(false)
     private val haloEnabledSetting = "halo_reactive_enabled"
@@ -427,7 +386,7 @@ class TileRepository @Inject constructor(
 
     /** Controls the editor offers; the timed screen-on control repeats the game-long one. */
     val addableTiles: List<TileAction>
-        get() = _availableTiles.filter { it.id != AxPlatformClient.FEATURE_CAFFEINE }
+        get() = _availableTiles.filter { it.id != Feature.CAFFEINE }
 
     private val _tiles = mutableStateListOf<TileAction>()
     val tiles: SnapshotStateList<TileAction> get() = _tiles
@@ -444,8 +403,7 @@ class TileRepository @Inject constructor(
     /** The settings instance the crosshair page edits, so it shares the editing flag with the session. */
     val crosshairSettings: AppSettings get() = appSettings
 
-    fun init(platform: AxPlatformClient) {
-        this.platform = platform
+    fun init() {
         listening = true
         recording.start()
         latestResults.clear()
@@ -458,9 +416,7 @@ class TileRepository @Inject constructor(
             }, null, stateHandler, Context.RECEIVER_EXPORTED)
 
         defaultTiles = buildDefaultTiles()
-        // Seed availability before choosing defaults; the platform may already be connected.
-        supportedFeatures = platform.supportedFeatures.toSet()
-        platformTiles.forEach { updatePlatformTile(it, platform.getState(it.id)) }
+        platformTiles.forEach(::updatePlatformTile)
         optionsObservation?.close()
         optionsObservation = appSettings.inGameOptions.observe { sessionRevision.intValue++ }
         sessionRevision.intValue++
@@ -470,9 +426,12 @@ class TileRepository @Inject constructor(
         isFpsInfoVisible.value = appSettings.showFps
         notificationState.value = (appSettings.inGameOptions.current(GameOption.DANMAKU) == 1)
         preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
-        platform.addListener(platformListener)
+        toggles.register(::refreshPlatformStates) { state ->
+            recording.update(state)
+            platformTiles.find { it.id == Feature.SCREEN_RECORD }?.let(::updatePlatformTile)
+        }
         listOf(
-            haloEnabledSetting, haloAvailableSetting, Settings.Secure.NIGHT_DISPLAY_ACTIVATED,
+            haloEnabledSetting, haloAvailableSetting,
             "ax_gaming_gesture_lock",
             TouchSensitivitySettings.KEY_HIGH_POLLING, TouchSensitivitySettings.KEY_TAP,
             TouchSensitivitySettings.KEY_MOVE, TouchSensitivitySettings.KEY_EDGE,
@@ -482,9 +441,6 @@ class TileRepository @Inject constructor(
                 Settings.Secure.getUriFor(key), false, settingsObserver, UserHandle.USER_ALL
             )
         }
-        context.contentResolver.registerContentObserver(
-            Settings.Global.getUriFor(Settings.Global.ZEN_MODE), false, settingsObserver
-        )
         context.contentResolver.registerContentObserver(
             Settings.System.getUriFor("bypass_charge_enabled"), false,
             settingsObserver, UserHandle.USER_ALL
@@ -516,14 +472,11 @@ class TileRepository @Inject constructor(
     }
 
     fun refreshPlatformStates() {
-        if (!listening || !::platform.isInitialized) return
+        if (!listening || !::defaultTiles.isInitialized) return
         aspectRatioTile.refresh()
         frameInterpTile.refresh()
         superResolutionTile.refresh()
-        supportedFeatures = platform.supportedFeatures.toSet()
-        platformTiles.forEach { tile ->
-            updatePlatformTile(tile, platform.getState(tile.id))
-        }
+        platformTiles.forEach(::updatePlatformTile)
         notificationState.value = (appSettings.inGameOptions.current(GameOption.DANMAKU) == 1)
         haloState.value = Settings.Secure.getIntForUser(
             context.contentResolver, haloEnabledSetting, 0, UserHandle.USER_SYSTEM
@@ -536,26 +489,25 @@ class TileRepository @Inject constructor(
         touchSensitivityRevision.intValue++
         wifiLowLatencyState.value = appSettings.wifiLowLatency
         ringerState.value = audioManager.ringerModeInternal
-        if (pendingDefaultOrder && supportedFeatures.isNotEmpty()) {
-            // Binding is asynchronous. Complete a fresh/reset default once states arrive,
-            // without reselecting a saved custom list or following later availability changes.
-            pendingDefaultOrder = false
-            val order = defaultTileOrder()
-            appSettings.saveTileConfiguration(order, order, TILE_ORDER_VERSION)
-            preferredTileOrder.clear()
-            preferredTileOrder.addAll(order)
-        }
         rebuildAvailableTiles()
     }
 
-    private fun updatePlatformTile(tile: PlatformTile, state: Bundle) {
-        if (tile.id == AxPlatformClient.FEATURE_SCREEN_RECORD) recording.update(state)
-        tile.availableState.value = tile.id in supportedFeatures &&
-            state.getBoolean("available", true) &&
-            (!state.containsKey("tileState") ||
-                AxPlatformClient.getTileState(state) != AxPlatformClient.TILE_STATE_UNAVAILABLE) &&
-            hasDeviceCapability(tile.id)
-        tile.updateFromState(state)
+    private fun updatePlatformTile(tile: PlatformTile) {
+        tile.availableState.value = hasDeviceCapability(tile.id)
+        val phase = recordingState.value.phase
+        tile.activeState.value = when (tile.id) {
+            Feature.CAMERA_PRIVACY, Feature.MIC_PRIVACY -> !toggles.isActive(tile.id)
+            Feature.SCREEN_RECORD -> phase == RecordingPhase.ACTIVE
+            else -> toggles.isActive(tile.id)
+        }
+        tile.secondaryLabelState.value = when (tile.id) {
+            Feature.SCREEN_RECORD -> when (phase) {
+                RecordingPhase.STARTING -> context.getString(R.string.dashboard_record_starting)
+                RecordingPhase.ACTIVE -> context.getString(R.string.dashboard_stop_recording)
+                RecordingPhase.IDLE -> null
+            }
+            else -> null
+        }
     }
 
     private fun rebuildAvailableTiles() {
@@ -575,20 +527,17 @@ class TileRepository @Inject constructor(
         saveTileOrder()
     }
 
-    // The service omits capability flags for some features. Match the underlying
-    // Android/QS checks rather than treating a writable setting as hardware support.
     private fun hasDeviceCapability(id: String): Boolean {
         val pm = context.packageManager
         return when (id) {
-            AxPlatformClient.FEATURE_WIFI -> pm.hasSystemFeature(PackageManager.FEATURE_WIFI)
-            AxPlatformClient.FEATURE_BLUETOOTH ->
+            Feature.WIFI -> pm.hasSystemFeature(PackageManager.FEATURE_WIFI)
+            Feature.BLUETOOTH ->
                 pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)
-            AxPlatformClient.FEATURE_MOBILE_DATA ->
+            Feature.MOBILE_DATA ->
                 pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_DATA) &&
-                    Settings.Global.getInt(
-                        context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0
-                    ) == 0
-            AxPlatformClient.FEATURE_NIGHT_LIGHT ->
+                    !toggles.isActive(Feature.AIRPLANE_MODE) && toggles.hasDataSubscription()
+            Feature.CAFFEINE -> false
+            Feature.NIGHT_LIGHT ->
                 ColorDisplayManager.isNightDisplayAvailable(context)
             "halo" -> UserHandle.myUserId() == UserHandle.USER_SYSTEM &&
                 ActivityManager.getCurrentUser() == UserHandle.USER_SYSTEM &&
@@ -622,7 +571,7 @@ class TileRepository @Inject constructor(
         context.unregisterReceiver(ringerReceiver)
         mutableStartupCleanup.value = null
         mutableWifiLowLatencyActive.value = false
-        platform.removeListener(platformListener)
+        toggles.unregister()
         context.contentResolver.unregisterContentObserver(settingsObserver)
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         optionsObservation?.close()
@@ -649,10 +598,7 @@ class TileRepository @Inject constructor(
     }
 
     private fun defaultTileOrder(): List<String> {
-        val availableIds = defaultTiles.filter { tile ->
-            if (tile is PlatformTile && supportedFeatures.isEmpty()) hasDeviceCapability(tile.id)
-            else tile.isAvailable
-        }.map { it.id }.toSet()
+        val availableIds = defaultTiles.filter { it.isAvailable }.map { it.id }.toSet()
         return DEFAULT_MAIN_ORDER.filter { it in availableIds }.take(defaultMainTileCount) + DEFAULT_MORE_ORDER
     }
 
@@ -661,7 +607,6 @@ class TileRepository @Inject constructor(
         val savedOrder = appSettings.preferredTileOrder ?: appSettings.savedTileOrder
         val snapshot = appSettings.defaultTileSnapshot
         val useDefault = savedOrder == null
-        pendingDefaultOrder = useDefault && supportedFeatures.isEmpty()
         val selection = if (useDefault) currentDefault else savedOrder.orEmpty()
         // Filter the catalogue, not availability: unplugging a device or hiding a
         // capability must never remove a user's selection from its saved position.
@@ -674,7 +619,6 @@ class TileRepository @Inject constructor(
     }
 
     fun resetToDefault() {
-        pendingDefaultOrder = supportedFeatures.isEmpty()
         val order = defaultTileOrder()
         appSettings.saveTileConfiguration(order, order, TILE_ORDER_VERSION)
         preferredTileOrder.clear()
@@ -686,13 +630,13 @@ class TileRepository @Inject constructor(
         private const val TILE_ORDER_VERSION = 3
         private const val RINGER_NO_CHANGE = 3
         private val DEFAULT_MAIN_ORDER = listOf(
-            AxPlatformClient.FEATURE_SCREENSHOT, AxPlatformClient.FEATURE_SCREEN_RECORD,
-            "fps_info", AxPlatformClient.FEATURE_ZEN, "gesture_lock", "bypass_charge_enabled",
+            Feature.SCREENSHOT, Feature.SCREEN_RECORD,
+            "fps_info", Feature.ZEN, "gesture_lock", "bypass_charge_enabled",
             "touch_sensitivity", "screen_off", "ringer", "notification", "screen_aspect_ratio",
             "boost_memory",
         )
         private val DEFAULT_MORE_ORDER = listOf(
-            "pen_input", AxPlatformClient.FEATURE_WIFI, AxPlatformClient.FEATURE_BLUETOOTH,
+            "pen_input", Feature.WIFI, Feature.BLUETOOTH,
             "frame_interpolation", "super_resolution", "crosshair",
         )
     }
@@ -735,7 +679,6 @@ class TileRepository @Inject constructor(
     })
 
     fun updateTileSelection(selectedIds: List<String>) {
-        pendingDefaultOrder = false
         val selected = selectedIds.filter { id -> _availableTiles.any { it.id == id } }
             .distinct().toMutableList()
         // Keep absent selections in their former slots, even when the visible order is edited.
@@ -751,9 +694,6 @@ class TileRepository @Inject constructor(
         rebuildAvailableTiles()
     }
 
-    private fun secureEnabled(key: String): Boolean =
-        Settings.Secure.getIntForUser(context.contentResolver, key, 0, UserHandle.USER_CURRENT) == 1
-
     private fun openSettings(action: String) {
         val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (intent.resolveActivity(context.packageManager) != null) context.startActivity(intent)
@@ -761,63 +701,44 @@ class TileRepository @Inject constructor(
 
     private fun platformTile(feature: String, iconRes: Int, fallbackLabel: String,
         shortLabel: String? = null): PlatformTile {
-        // These hooks describe different controls/settings on this ROM. Observe the actual
-        // settings so changes from Settings/QS stay in sync.
-        val observedSetting = when (feature) {
-            AxPlatformClient.FEATURE_NIGHT_LIGHT -> Settings.Secure.NIGHT_DISPLAY_ACTIVATED
-            else -> null
-        }
         val tile = PlatformTile(
+            label = fallbackLabel,
             id = feature,
             icon = iconRes,
-            feature = feature,
-            platform = platform,
             shortLabel = shortLabel,
             readResult = { latestResults[feature] },
-            kind = if (feature == AxPlatformClient.FEATURE_SCREENSHOT) TileKind.ACTION else TileKind.TOGGLE,
+            kind = if (feature == Feature.SCREENSHOT) TileKind.ACTION else TileKind.TOGGLE,
             category = when (feature) {
-                AxPlatformClient.FEATURE_ZEN, AxPlatformClient.FEATURE_HEADS_UP ->
+                Feature.ZEN, Feature.HEADS_UP ->
                     TileCategory.SOUND_NOTIFICATIONS
-                AxPlatformClient.FEATURE_ROTATION, AxPlatformClient.FEATURE_NIGHT_LIGHT ->
+                Feature.ROTATION, Feature.NIGHT_LIGHT ->
                     TileCategory.DISPLAY
-                AxPlatformClient.FEATURE_CAFFEINE, AxPlatformClient.FEATURE_SCREENSHOT,
-                AxPlatformClient.FEATURE_SCREEN_RECORD -> TileCategory.GAME_TOOLS
+                Feature.CAFFEINE, Feature.SCREENSHOT,
+                Feature.SCREEN_RECORD -> TileCategory.GAME_TOOLS
                 else -> TileCategory.CONNECTIVITY
             },
-            sessionOption = if (feature == AxPlatformClient.FEATURE_ZEN) GameOption.DND else null,
-            usePlatformLabel = feature != AxPlatformClient.FEATURE_MOBILE_DATA &&
-                feature != AxPlatformClient.FEATURE_CAFFEINE &&
-                feature != AxPlatformClient.FEATURE_ZEN &&
-                feature != AxPlatformClient.FEATURE_SCREEN_RECORD &&
-                feature != AxPlatformClient.FEATURE_HEADS_UP,
-            readActive = when (feature) {
-                AxPlatformClient.FEATURE_ZEN -> { {
-                    Settings.Global.getInt(context.contentResolver, Settings.Global.ZEN_MODE, 0) != 0
-                } }
-                else -> observedSetting?.let { { secureEnabled(it) } }
-            },
+            sessionOption = if (feature == Feature.ZEN) GameOption.DND else null,
             toggleAction = {
-                if (feature != AxPlatformClient.FEATURE_SCREENSHOT) {
+                if (feature != Feature.SCREENSHOT) {
                     onBeforePlatformAction?.invoke(feature)
                 }
                 when (feature) {
-                    AxPlatformClient.FEATURE_ZEN -> {
-                        val enabled = Settings.Global.getInt(context.contentResolver, Settings.Global.ZEN_MODE, 0) != 0
+                    Feature.ZEN -> {
+                        val enabled = toggles.isActive(feature)
                         gameSession.saveGlobalOption(GameOption.DND, if (enabled) 0 else 1)
                     }
-                    AxPlatformClient.FEATURE_VPN -> {
-                        if (platform.getState(feature).getBoolean("enabled", false)) {
-                            platform.toggle(feature)
+                    Feature.VPN -> {
+                        if (toggles.isActive(feature)) {
+                            toggles.toggle(feature)
                         } else {
                             openSettings(Settings.ACTION_VPN_SETTINGS)
                         }
                     }
-                    AxPlatformClient.FEATURE_SCREENSHOT -> takeScreenshot()
-                    else -> platform.toggle(feature)
+                    Feature.SCREENSHOT -> takeScreenshot()
+                    else -> toggles.toggle(feature)
                 }
             },
         )
-        tile.labelState.value = fallbackLabel
         platformTiles.add(tile)
         return tile
     }
@@ -843,59 +764,59 @@ class TileRepository @Inject constructor(
         ))
 
         add(platformTile(
-            AxPlatformClient.FEATURE_WIFI,
+            Feature.WIFI,
             R.drawable.materialsymbols_ic_wifi_rounded_filled,
             context.getString(R.string.tile_wifi),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_BLUETOOTH,
+            Feature.BLUETOOTH,
             R.drawable.materialsymbols_ic_bluetooth_rounded_filled,
             context.getString(R.string.tile_bluetooth),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_ZEN,
+            Feature.ZEN,
             R.drawable.materialsymbols_ic_do_not_disturb_on_rounded_filled,
             context.getString(R.string.tile_dnd),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_ROTATION,
+            Feature.ROTATION,
             R.drawable.materialsymbols_ic_screen_rotation_up_rounded_filled,
             context.getString(R.string.tile_auto_rotate),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_MOBILE_DATA,
+            Feature.MOBILE_DATA,
             R.drawable.materialsymbols_ic_android_cell_4_bar_rounded_filled,
             context.getString(R.string.tile_mobile_data),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_NIGHT_LIGHT,
+            Feature.NIGHT_LIGHT,
             R.drawable.materialsymbols_ic_nights_stay_rounded_filled,
             context.getString(R.string.tile_night_light),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_HEADS_UP,
+            Feature.HEADS_UP,
             R.drawable.materialsymbols_ic_notifications_active_rounded_filled,
             context.getString(R.string.tile_heads_up),
             context.shortLabel(R.string.tile_heads_up_short),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_CAFFEINE,
+            Feature.CAFFEINE,
             R.drawable.materialsymbols_ic_local_cafe_rounded_filled,
             context.getString(R.string.tile_caffeine),
             context.shortLabel(R.string.tile_caffeine_short),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_VPN,
+            Feature.VPN,
             R.drawable.materialsymbols_ic_vpn_key_rounded_filled,
             context.getString(R.string.tile_vpn),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_SCREEN_RECORD,
+            Feature.SCREEN_RECORD,
             R.drawable.materialsymbols_ic_videocam_rounded_filled,
             context.getString(R.string.tile_screen_record),
         ))
         add(platformTile(
-            AxPlatformClient.FEATURE_SCREENSHOT,
+            Feature.SCREENSHOT,
             R.drawable.materialsymbols_ic_screenshot_rounded_filled,
             context.getString(R.string.tile_screenshot),
         ))

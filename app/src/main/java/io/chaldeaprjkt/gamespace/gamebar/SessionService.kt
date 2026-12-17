@@ -52,7 +52,6 @@ import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
 import android.view.WindowManager
-import com.android.axion.platform.AxPlatformClient
 import dagger.hilt.android.AndroidEntryPoint
 import com.google.gson.Gson
 import io.chaldeaprjkt.gamespace.R
@@ -146,7 +145,6 @@ class SessionService : Hilt_SessionService() {
     private lateinit var aspectRatioGesture: GameAspectRatioGesture
     private lateinit var screenOffSession: ScreenOffSessionController
     private lateinit var mapperController: MapperController
-    private lateinit var platform: AxPlatformClient
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val modeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -293,10 +291,7 @@ class SessionService : Hilt_SessionService() {
         registerReceiver(dndReceiver, IntentFilter(
             NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED), RECEIVER_EXPORTED)
 
-        platform = AxPlatformClient.getInstance()
-        platform.init(this)
-
-        tileRepository.init(platform)
+        tileRepository.init()
         mediaVolume.start()
         brightnessInteractor.onToggleAutoMode = { session.setAutoBrightness(it) }
         brightnessInteractor.onSetBrightness = { percent ->
@@ -329,7 +324,6 @@ class SessionService : Hilt_SessionService() {
             gameModeUtils = gameModeUtils,
             settings = settings,
             tileRepository = tileRepository,
-            platform = platform,
             mapperController = mapperController,
             mediaVolume = mediaVolume,
             music = music,

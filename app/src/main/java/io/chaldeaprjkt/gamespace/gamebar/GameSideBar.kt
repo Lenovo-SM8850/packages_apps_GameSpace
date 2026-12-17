@@ -69,7 +69,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import com.android.axion.compose.lifecycle.repeatWhenAttached
-import com.android.axion.platform.AxPlatformClient
 import io.chaldeaprjkt.gamespace.BuildFlags
 import io.chaldeaprjkt.gamespace.R
 import io.github.miner7222.gamespace.library.GameOption
@@ -95,7 +94,6 @@ class GameSidebar(
     private val gameModeUtils: GameModeUtils,
     private val settings: SystemSettings,
     private val tileRepository: TileRepository,
-    private val platform: AxPlatformClient,
     private val mapperController: MapperController,
     private val mediaVolume: MediaVolumeController,
     private val music: MusicController,
@@ -404,7 +402,7 @@ class GameSidebar(
         tileRepository.onBeforePlatformAction = beforeAction@{ feature ->
             if (!sessionActive) return@beforeAction
             when (feature) {
-                AxPlatformClient.FEATURE_SCREENSHOT -> {
+                Feature.SCREENSHOT -> {
                     screenshotInProgress = true
                     // Keep the panel composition and its result collector attached during capture.
                     panelView?.let { view ->
@@ -415,8 +413,8 @@ class GameSidebar(
                     }
                     updateGameBarVisibility()
                 }
-                AxPlatformClient.FEATURE_SCREEN_RECORD -> {
-                    if (!platform.getState(feature).getBoolean("enabled", false)) forceRemovePanel()
+                Feature.SCREEN_RECORD -> {
+                    if (tileRepository.recordingState.value.phase == RecordingPhase.IDLE) forceRemovePanel()
                 }
             }
         }
