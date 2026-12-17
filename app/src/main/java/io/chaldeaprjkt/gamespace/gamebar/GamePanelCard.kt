@@ -406,6 +406,8 @@ private fun DashboardHeader(packageName: String, fps: FpsInteractor, expanded: B
         info.loadLabel(context.packageManager).toString() to info.loadIcon(context.packageManager)
     }.getOrElse { packageName to null } }
     val history by fps.fpsHistory.collectAsState()
+    val idle by fps.idle.collectAsState()
+    val current = if (idle) null else history.lastOrNull()?.roundToInt()
     val battery = rememberBatteryInfo()
     val severe = rememberThermalSevere()
     val time = rememberCurrentTime()
@@ -422,11 +424,11 @@ private fun DashboardHeader(packageName: String, fps: FpsInteractor, expanded: B
                     .background(if (expanded) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()))
                     .clickable(onClick = onGraph).padding(horizontal = 8.dp).semantics {
-                        contentDescription = context.getString(R.string.dashboard_fps_graph, history.lastOrNull()?.roundToInt() ?: 0)
+                        contentDescription = context.getString(R.string.dashboard_fps_graph, current ?: 0)
                         stateDescription = context.getString(if (expanded) R.string.dashboard_expanded else R.string.dashboard_collapsed)
                     }, contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(history.lastOrNull()?.let { stringResource(R.string.dashboard_fps, it.roundToInt()) } ?: "–",
+                        Text(current?.let { stringResource(R.string.dashboard_fps, it) } ?: "–",
                             fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             color = if (expanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"))
