@@ -239,10 +239,10 @@ fun GamePanelCard(
                                     }
                                 }
                             })
-                        DashboardPreset(gamePackage, selectedMode, revision, onOpen = onDismiss)
-                        ScrollEdge(scrolled)
+                        DashboardPreset(gamePackage, selectedMode, revision, edge = px, onOpen = onDismiss)
+                        ScrollEdge(scrolled, gap = 2.dp)
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
-                            .padding(horizontal = px).padding(top = 8.dp, bottom = 12.dp)) {
+                            .padding(horizontal = px).padding(top = 8.dp, bottom = if (tablet) 8.dp else 12.dp)) {
                             if (graphExpanded) FpsGraph(Modifier.padding(bottom = 10.dp), fpsInteractor)
                             DashboardSliders(interactor, mediaVolume, compact, onOutput = {
                                 onDismiss()
@@ -254,20 +254,21 @@ fun GamePanelCard(
                                 onDefault = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) },
                                 onDetail = { dialogTile = it })
                             if (apps.isNotEmpty()) QuickStartAppSidebar(apps, compact, message, onDismiss)
-                            if (tiles.size > mainCount) {
-                                HorizontalDivider(Modifier.padding(top = if (compact) 6.dp else 8.dp))
-                                Row(Modifier.fillMaxWidth().height(48.dp).clickable { moreExpanded = !moreExpanded }
-                                    .semantics { stateDescription = context.getString(if (moreExpanded) R.string.dashboard_expanded else R.string.dashboard_collapsed) }
-                                    .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(stringResource(R.string.dashboard_more), style = MaterialTheme.typography.labelLarge)
-                                    Spacer(Modifier.width(8.dp))
-                                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                                        Text((tiles.size - mainCount).toString(), Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                            style = MaterialTheme.typography.labelSmall)
+                            if (tablet) {
+                                if (tiles.size > mainCount && moreExpanded) {
+                                    Spacer(Modifier.height(8.dp))
+                                    LaunchedEffect(Unit) {
+                                        withFrameNanos { }
+                                        scroll.animateScrollTo(scroll.maxValue)
                                     }
-                                    Spacer(Modifier.weight(1f))
-                                    Icon(if (moreExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                                    DashboardGrid(tiles.drop(mainCount), columns, tablet, compact, tileHeight, recording,
+                                        onTile = activateTile,
+                                        onDefault = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) },
+                                        onDetail = { dialogTile = it })
                                 }
+                            } else if (tiles.size > mainCount) {
+                                HorizontalDivider(Modifier.padding(top = if (compact) 6.dp else 8.dp))
+                                MoreRow(tiles.size - mainCount, moreExpanded, onToggle = { moreExpanded = !moreExpanded })
                                 if (moreExpanded) {
                                     LaunchedEffect(Unit) {
                                         withFrameNanos { }
@@ -279,6 +280,11 @@ fun GamePanelCard(
                                         onDetail = { dialogTile = it })
                                 }
                             }
+                        }
+                        if (tablet && tiles.size > mainCount) {
+                            HorizontalDivider()
+                            MoreRow(tiles.size - mainCount, moreExpanded, onToggle = { moreExpanded = !moreExpanded },
+                                Modifier.padding(horizontal = px).padding(bottom = 4.dp))
                         }
                     }
                 }
@@ -298,7 +304,24 @@ fun GamePanelCard(
 }
 
 @Composable
-private fun DashboardPreset(packageName: String, mode: GameMode, revision: Int, onOpen: () -> Unit) {
+private fun MoreRow(count: Int, expanded: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Row(modifier.fillMaxWidth().height(48.dp).clickable(onClick = onToggle)
+        .semantics { stateDescription = context.getString(if (expanded) R.string.dashboard_expanded else R.string.dashboard_collapsed) }
+        .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.dashboard_more), style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.width(8.dp))
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+            Text(count.toString(), Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall)
+        }
+        Spacer(Modifier.weight(1f))
+        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+    }
+}
+
+@Composable
+private fun DashboardPreset(packageName: String, mode: GameMode, revision: Int, edge: Dp, onOpen: () -> Unit) {
     val context = LocalContext.current
     val tuning = remember(context, packageName) { resolveTuning(context, packageName) }
     var name by remember(packageName) { mutableStateOf<String?>(null) }
@@ -310,38 +333,47 @@ private fun DashboardPreset(packageName: String, mode: GameMode, revision: Int, 
         }
     }
     if (tuning != null || systemMode == 0) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clickable(enabled = systemMode != 0 && tuning != null) {
-                onOpen()
-                context.startActivity(tuning!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.padding(vertical = 8.dp)
-            // The profile sits centred under the button of the mode it belongs to, within the row.
-            .layout { measurable, constraints ->
-                val edge = 16.dp.roundToPx()
-                val placeable = measurable.measure(constraints.copy(minWidth = 0,
-                    maxWidth = (constraints.maxWidth - edge * 2).coerceAtLeast(0)))
-                val width = constraints.maxWidth
-                val centre = width * when (mode) {
-                    GameMode.PowerSave -> 1f / 6f
-                    GameMode.Performance -> 5f / 6f
-                    GameMode.Balanced -> 0.5f
-                    else -> 0f
+        val enabled = systemMode != 0 && tuning != null
+        Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.CenterStart) {
+            Row(Modifier
+                // The profile sits centred under the button of the mode it belongs to, within the row.
+                .layout { measurable, constraints ->
+                    val edgePx = edge.roundToPx()
+                    val gapPx = 2.dp.roundToPx()
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0,
+                        maxWidth = (constraints.maxWidth - edgePx * 2).coerceAtLeast(0)))
+                    val width = constraints.maxWidth
+                    val button = (width - 2 * edgePx - 2 * gapPx) / 3f
+                    val index = when (mode) {
+                        GameMode.PowerSave -> 0
+                        GameMode.Balanced -> 1
+                        GameMode.Performance -> 2
+                        else -> -1
+                    }
+                    val x = if (index < 0) edgePx
+                        else (edgePx + button * (index + 0.5f) + gapPx * index - placeable.width / 2f).toInt()
+                            .coerceIn(edgePx, (width - edgePx - placeable.width).coerceAtLeast(edgePx))
+                    layout(width, placeable.height) { placeable.place(x, 0) }
                 }
-                val x = if (mode == GameMode.None) edge
-                    else (centre - placeable.width / 2f).toInt()
-                        .coerceIn(edge, (width - edge - placeable.width).coerceAtLeast(edge))
-                layout(width, placeable.height) { placeable.place(x, 0) }
-            },
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Speed, null, Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(12.dp))
-            Text(if (systemMode == 0) stringResource(R.string.library_tuning_off)
-                else name ?: stringResource(R.string.per_app_performance_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f, fill = false).alpha(if (systemMode == 0) 0.42f else 1f),
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(enabled = enabled) {
+                    onOpen()
+                    context.startActivity(tuning!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                .height(32.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (systemMode == 0) stringResource(R.string.library_tuning_off)
+                    else name ?: stringResource(R.string.per_app_performance_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false).alpha(if (systemMode == 0) 0.42f else 1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (enabled) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -984,9 +1016,9 @@ private fun MoreDivider() {
 
 /** Keeps a gap under the pinned header and shows a line once the content scrolls beneath it. */
 @Composable
-private fun ScrollEdge(scrolled: Boolean) {
+private fun ScrollEdge(scrolled: Boolean, gap: Dp = 8.dp) {
     Column(Modifier.fillMaxWidth()) {
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(gap))
         Box(Modifier.fillMaxWidth().height(1.dp).background(
             if (scrolled) MaterialTheme.colorScheme.outlineVariant else Color.Transparent))
     }
