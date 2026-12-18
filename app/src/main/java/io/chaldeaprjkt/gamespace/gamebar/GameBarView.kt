@@ -247,6 +247,7 @@ private fun MiniBar(
     modifier: Modifier,
 ) {
     val battery = rememberBatteryInfo()
+    val thermalSevere = rememberThermalSevere()
     val activeRecording = recording.phase == RecordingPhase.ACTIVE
     val width by animateDpAsState(miniWidthDp(showStats).dp,
         animationSpec = tween(180), label = "miniWidth")
@@ -283,7 +284,7 @@ private fun MiniBar(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 ReadoutCell(stringResource(R.string.dashboard_temperature, battery.temperatureC.roundToInt()),
-                    stringResource(R.string.gamebar_temperature_label)) { onShowPanel(false) }
+                    stringResource(R.string.gamebar_temperature_label), alert = thermalSevere) { onShowPanel(false) }
                 ReadoutCell(if (battery.level >= 0) "${battery.level}%" else "–",
                     stringResource(R.string.gamebar_battery_label),
                     shortLabelResource(R.string.gamebar_battery_label_short)) { onShowPanel(false) }
@@ -335,19 +336,23 @@ private fun DashboardCell(onLeft: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ReadoutCell(value: String, label: String, shortLabel: String? = null, onClick: () -> Unit) {
+private fun ReadoutCell(value: String, label: String, shortLabel: String? = null, alert: Boolean = false,
+    onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val corner by animateDpAsState(if (pressed) 24.dp else 20.dp, label = "readoutCorner")
     Column(Modifier.size(56.dp).clip(RoundedCornerShape(corner))
-        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()))
+        .background(if (alert) MaterialTheme.colorScheme.errorContainer
+            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()))
         .semantics(mergeDescendants = true) {}
         .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple(),
             role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Text(value, color = MaterialTheme.colorScheme.onSurface, fontSize = 17.sp, lineHeight = 20.sp,
+        Text(value, color = if (alert) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+            fontSize = 17.sp, lineHeight = 20.sp,
             fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
-        FitLabel(label, shortLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp,
+        FitLabel(label, shortLabel,
+            color = if (alert) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp)
     }
 }

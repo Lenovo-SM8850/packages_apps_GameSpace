@@ -28,6 +28,7 @@ import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
@@ -393,6 +394,7 @@ private fun DashboardHeader(packageName: String, fps: FpsInteractor, expanded: B
     }.getOrElse { packageName to null } }
     val history by fps.fpsHistory.collectAsState()
     val battery = rememberBatteryInfo()
+    val severe = rememberThermalSevere()
     val time = rememberCurrentTime()
     val network = rememberNetworkTransport()
     Row(Modifier.fillMaxWidth().height(if (compact) 48.dp else 56.dp)
@@ -411,7 +413,7 @@ private fun DashboardHeader(packageName: String, fps: FpsInteractor, expanded: B
                         stateDescription = context.getString(if (expanded) R.string.dashboard_expanded else R.string.dashboard_collapsed)
                     }, contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.dashboard_fps, history.lastOrNull()?.roundToInt() ?: 0),
+                        Text(history.lastOrNull()?.let { stringResource(R.string.dashboard_fps, it.roundToInt()) } ?: "–",
                             fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             color = if (expanded) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"))
@@ -427,14 +429,15 @@ private fun DashboardHeader(packageName: String, fps: FpsInteractor, expanded: B
                     stringResource(when (network) { 1 -> R.string.dashboard_wifi; 2 -> R.string.dashboard_mobile; else -> R.string.dashboard_offline }),
                     Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Icon(Icons.Rounded.BatteryFull, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(if (battery.charging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryFull, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(if (battery.level >= 0) "${battery.level}%" else "–", fontSize = 12.sp, lineHeight = 16.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Icon(Icons.Rounded.Thermostat, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val thermalColor = if (severe) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    Icon(Icons.Rounded.Thermostat, null, Modifier.size(15.dp), tint = thermalColor)
                     Text(stringResource(R.string.dashboard_temperature, battery.temperatureC.roundToInt()), fontSize = 12.sp,
-                        lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        lineHeight = 16.sp, color = thermalColor)
                 }
             }
         }
@@ -567,7 +570,8 @@ private fun DashboardSliders(brightness: BrightnessInteractor, media: MediaVolum
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
             val span = (volume.maximum - volume.minimum).coerceAtLeast(1)
             DashboardSlider((volume.current - volume.minimum).toFloat() / span, volume.available && !volume.fixed,
-                stringResource(R.string.dashboard_media_volume), Icons.Rounded.VolumeUp, compact, Modifier.weight(1f)) {
+                stringResource(R.string.dashboard_media_volume),
+                if (volume.current <= volume.minimum) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, compact, Modifier.weight(1f)) {
                 media.setVolume(volume.minimum + (it * span).roundToInt())
             }
             DashboardAuxButton(compact, secondRow = true, selected = null, enabled = true,
@@ -718,9 +722,9 @@ fun TileButton(tile: TileAction, modifier: Modifier = Modifier, tablet: Boolean 
             .size(if (tablet) 40.dp else 32.dp).clip(CircleShape)
             .clickable(onClickLabel = detailLabel, role = Role.Button, onClick = onDetail),
             contentAlignment = if (tablet) Alignment.CenterEnd else Alignment.TopEnd) {
-            Icon(Icons.Rounded.ChevronRight, detailLabel, Modifier.padding(2.dp).size(16.dp), color.onSurfaceVariant)
+            Icon(Icons.Rounded.ChevronRight, detailLabel, Modifier.padding(2.dp).size(16.dp), foreground)
         } else if (tile.kind == TileKind.DIALOG) Icon(Icons.Rounded.ChevronRight, null,
-            Modifier.align(if (tablet) Alignment.CenterEnd else Alignment.TopEnd).padding(2.dp).size(16.dp), color.onSurfaceVariant)
+            Modifier.align(if (tablet) Alignment.CenterEnd else Alignment.TopEnd).padding(2.dp).size(16.dp), foreground)
         if (changed) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(8.dp).background(color.tertiary, CircleShape))
     }
 }
@@ -786,15 +790,15 @@ fun FpsGraph(modifier: Modifier = Modifier, interactor: FpsInteractor) {
     val color = MaterialTheme.colorScheme.primary
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()),
         RoundedCornerShape(20.dp)).padding(12.dp)) {
-        val stats = listOf(R.string.dashboard_min to (history.minOrNull()?.roundToInt() ?: 0),
-            R.string.dashboard_average to (if (history.isEmpty()) 0 else history.average().roundToInt()),
-            R.string.dashboard_max to (history.maxOrNull()?.roundToInt() ?: 0))
+        val stats = listOf(R.string.dashboard_min to (history.minOrNull()?.roundToInt()?.toString() ?: "–"),
+            R.string.dashboard_average to (if (history.isEmpty()) "–" else history.average().roundToInt().toString()),
+            R.string.dashboard_max to (history.maxOrNull()?.roundToInt()?.toString() ?: "–"))
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             stats.forEach { (label, value) ->
                 Column {
                     Text(stringResource(label), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(value.toString(), fontSize = 18.sp, lineHeight = 22.sp,
+                    Text(value, fontSize = 18.sp, lineHeight = 22.sp,
                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                 }
             }
@@ -1031,10 +1035,12 @@ private fun ScrollEdge(scrolled: Boolean, gap: Dp = 8.dp) {
 
 @Composable
 fun rememberCurrentTime(): String {
-    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val context = LocalContext.current
+    val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+    val timeFormat = remember(is24Hour) { SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm", Locale.getDefault()) }
     val timeState = remember { mutableStateOf(timeFormat.format(Date())) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(timeFormat) {
         val job = Job()
         val scope = CoroutineScope(Dispatchers.Main.immediate + job)
 
@@ -1201,7 +1207,8 @@ fun rememberBatteryInfo(): BatteryInfo {
                     
                     batteryInfo.value = BatteryInfo(
                         level = percentage,
-                        temperatureC = tempCelsius
+                        temperatureC = tempCelsius,
+                        charging = it.getIntExtra(BatteryManager.EXTRA_STATUS, -1) == BatteryManager.BATTERY_STATUS_CHARGING
                     )
                 }
             }
@@ -1225,7 +1232,8 @@ fun rememberBatteryInfo(): BatteryInfo {
             
             batteryInfo.value = BatteryInfo(
                 level = percentage,
-                temperatureC = tempCelsius
+                temperatureC = tempCelsius,
+                charging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1) == BatteryManager.BATTERY_STATUS_CHARGING
             )
         }
         
@@ -1235,6 +1243,27 @@ fun rememberBatteryInfo(): BatteryInfo {
     }
     
     return batteryInfo.value
+}
+
+@Composable
+fun rememberThermalSevere(): Boolean {
+    val context = LocalContext.current
+    val severe = remember { mutableStateOf(false) }
+
+    DisposableEffect(context) {
+        val power = context.getSystemService(PowerManager::class.java)
+        val listener = PowerManager.OnThermalStatusChangedListener { status ->
+            severe.value = status >= PowerManager.THERMAL_STATUS_SEVERE
+        }
+        severe.value = power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+        power.addThermalStatusListener(context.mainExecutor, listener)
+
+        onDispose {
+            power.removeThermalStatusListener(listener)
+        }
+    }
+
+    return severe.value
 }
 
 private fun getPercentage(value: Double, min: Float, max: Float): Double {
@@ -1270,6 +1299,7 @@ data class AppInfo(
 
 data class BatteryInfo(
     val level: Int = -1,
-    val temperatureC: Float = 0f
+    val temperatureC: Float = 0f,
+    val charging: Boolean = false
 )
 
