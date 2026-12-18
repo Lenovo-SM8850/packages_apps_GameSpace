@@ -163,7 +163,7 @@ internal fun GameOptionsContent(packageName: String?, expanded: Boolean, onBack:
                 // Touch rows edit for the viewed game on both screens; the overlay lists options only.
                 val touchRows = group == GameOptionGroup.TOUCH && !overlay
                 val options = group.options.filter { it in snapshot.available &&
-                    !(touchRows && it == GameOption.GESTURES) }
+                    !(touchRows && it == GameOption.GESTURES) && it.shownWith(snapshot.effective) }
                 if (options.isNotEmpty() || screenRows || touchRows) {
                     Text(stringResource(group.title), style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary)

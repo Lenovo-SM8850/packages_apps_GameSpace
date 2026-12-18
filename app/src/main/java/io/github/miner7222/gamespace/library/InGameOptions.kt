@@ -25,7 +25,7 @@ enum class GameOptionGroup(val title: Int, val options: List<GameOption>, val gl
     SCREEN(R.string.options_screen, listOf(GameOption.START_STATUS, GameOption.BRIGHTNESS,
         GameOption.AWAKE, GameOption.SPLIT_RATIO, GameOption.SIDEBAR)),
     NOTIFICATIONS(R.string.options_notifications, listOf(GameOption.DANMAKU, GameOption.DND,
-        GameOption.CALL_OVERLAY, GameOption.CALLS, GameOption.RINGER)),
+        GameOption.CALL_OVERLAY, GameOption.CALLS, GameOption.CALL_DELAY, GameOption.RINGER)),
     HARDWARE(R.string.options_hardware, listOf(GameOption.HAPTICS, GameOption.BYPASS, GameOption.MEMORY, GameOption.WIFI_LOW_LATENCY)),
     // Touch rows edit per-game overrides and global defaults instead of a single value.
     TOUCH(R.string.options_touch, listOf(GameOption.GESTURES));
@@ -44,6 +44,8 @@ enum class GameOption(val key: String, val title: Int, val summary: Int, val def
         R.string.call_overlay_enabled_summary, 1),
     CALLS("gamespace_calls_mode", R.string.in_game_calls_title, 0, 0,
         R.array.in_game_calls_entries, R.array.in_game_calls_values),
+    CALL_DELAY("gamespace_call_delay", R.string.call_delay_title, 0, 0,
+        R.array.call_delay_entries, R.array.call_delay_values),
     RINGER("gamespace_ringer_mode", R.string.ringer_mode_title, 0, 3,
         R.array.ringer_mode_entries, R.array.ringer_mode_values, globalOnly = true),
     GESTURES("gamespace_lock_gesture", R.string.tile_gesture_lock,
@@ -62,9 +64,14 @@ enum class GameOption(val key: String, val title: Int, val summary: Int, val def
 
     fun accepts(value: Int): Boolean = when (this) {
         CALLS -> value in 0..2
+        CALL_DELAY -> value == 0 || value == 3 || value == 5 || value == 10
         RINGER -> value in 0..3
         else -> value in 0..1
     }
+
+    /** Dependent rows follow the choices in [effective]; the delay matters only when calls are handled. */
+    fun shownWith(effective: Map<GameOption, Int>): Boolean =
+        this != CALL_DELAY || effective[CALLS] != 0
 }
 
 /** Per-user overrides; globals remain in the existing default preferences. */

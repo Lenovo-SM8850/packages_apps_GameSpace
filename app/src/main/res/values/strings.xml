@@ -55,6 +55,15 @@
     <string name="in_game_calls_auto_reject">Auto reject</string>
     <string name="in_game_calls_received_number">Received call from %1$s</string>
     <string name="in_game_calls_rejected_number">Rejected call from %1$s</string>
+    <string name="call_delay_title">Auto-handle delay</string>
+    <string name="call_delay_immediately">Immediately</string>
+    <string name="call_delay_3s">3 s</string>
+    <string name="call_delay_5s">5 s</string>
+    <string name="call_delay_10s">10 s</string>
+    <string name="call_unknown_caller">Unknown</string>
+    <string name="call_incoming">Incoming call</string>
+    <string name="call_answering_in">Answering in %1$d s</string>
+    <string name="call_declining_in">Declining in %1$d s</string>
 
     <!-- Danmaku Notification Mode -->
     <string name="danmaku_notification_mode_title">Danmaku notification mode</string>

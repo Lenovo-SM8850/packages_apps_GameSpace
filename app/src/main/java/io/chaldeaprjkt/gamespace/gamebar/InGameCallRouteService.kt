@@ -20,10 +20,22 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 import dagger.hilt.android.AndroidEntryPoint
 import io.chaldeaprjkt.gamespace.data.AppSettings
-import io.github.miner7222.gamespace.library.GameOption
 import javax.inject.Inject
 
 internal enum class InGameCallRoute { UNDECIDED, KEEP, SPEAKER }
+
+/**
+ * Set by the call listener just before it auto-answers a ringing call, and read once by the
+ * route service when that call connects. Cleared when the phone goes idle, when the session
+ * ends and when the answer throws, so a failed answer cannot leave it behind for a later call.
+ */
+internal object AutoAnsweredCall {
+    @Volatile private var marked = false
+
+    fun mark() { marked = true }
+    fun isMarked(): Boolean = marked
+    fun clear() { marked = false }
+}
 
 /**
  * The route for a call is chosen once, when it connects. Telecom delivers the
@@ -69,12 +81,14 @@ class InGameCallRouteService : Hilt_InGameCallRouteService() {
     @Suppress("DEPRECATION")
     private fun decide(call: Call) {
         if (call !in undecidedCalls) return
-        val autoAnswerInGame =
-            SessionService.gamePackage != null && appSettings.inGameOptions.current(GameOption.CALLS) == 1
+        val autoAnswerInGame = SessionService.gamePackage != null && AutoAnsweredCall.isMarked()
         when (inGameCallRoute(call.details.state, callAudioState?.route, autoAnswerInGame)) {
             InGameCallRoute.UNDECIDED -> return
-            InGameCallRoute.KEEP -> Unit
-            InGameCallRoute.SPEAKER -> setAudioRoute(CallAudioState.ROUTE_SPEAKER)
+            InGameCallRoute.KEEP -> AutoAnsweredCall.clear()
+            InGameCallRoute.SPEAKER -> {
+                AutoAnsweredCall.clear()
+                setAudioRoute(CallAudioState.ROUTE_SPEAKER)
+            }
         }
         forget(call)
     }

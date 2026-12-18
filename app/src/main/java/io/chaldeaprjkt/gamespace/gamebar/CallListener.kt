@@ -25,32 +25,42 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
-import android.telephony.PhoneStateListener 
+import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
+import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -60,9 +70,21 @@ import dagger.hilt.android.scopes.ServiceScoped
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.AppSettings
 import io.chaldeaprjkt.gamespace.utils.dp as extDp
+import io.github.miner7222.gamespace.gamebar.OverlayTheme
+import io.github.miner7222.gamespace.gamebar.overlayBorder
 import io.github.miner7222.gamespace.library.GameOption
+import java.io.IOException
 import javax.inject.Inject
-import kotlinx.coroutines.delay
+
+/** One automatic accept or reject that is waiting for its delay to pass. */
+internal data class CallCountdown(val accept: Boolean, val endAtMs: Long, val totalMs: Long)
+
+internal data class CallOverlayState(
+    val displayName: String = "",
+    val contactName: String = "",
+    val photo: ImageBitmap? = null,
+    val countdown: CallCountdown? = null,
+)
 
 @ServiceScoped
 class CallListener @Inject constructor(
@@ -72,9 +94,15 @@ class CallListener @Inject constructor(
     private val telephonyManager = context.getSystemService(TelephonyManager::class.java)!!
     private val telecomManager = context.getSystemService(TelecomManager::class.java)!!
     private val windowManager = context.getSystemService(WindowManager::class.java)!!
+    private val handler = Handler(Looper.getMainLooper())
 
     private val callsMode get() = appSettings.inGameOptions.current(GameOption.CALLS)
+    private val callDelaySeconds get() = appSettings.inGameOptions.current(GameOption.CALL_DELAY)
     private val callOverlayEnabled get() = appSettings.inGameOptions.current(GameOption.CALL_OVERLAY) == 1
+
+    private companion object {
+        const val TAG = "CallListener"
+    }
 
     var onIncomingCall: (() -> Unit)? = null
     var onCallActiveChanged: ((Boolean) -> Unit)? = null
@@ -88,28 +116,80 @@ class CallListener @Inject constructor(
     private var callState = TelephonyManager.CALL_STATE_IDLE
     private var incomingNumber = ""
     private var appliedCallsMode = 0
+    private var appliedCallDelay = 0
     private var appliedOverlay = false
+
+    // The ringing episode: one pending countdown at most, gone when the call stops ringing.
+    private var countdown: CallCountdown? = null
+    private var countdownCancelled = false
+    private var episodeAmbiguous = false
+    // The number as the last ringing report gave it (it may be empty), and the one the running
+    // countdown was started for.
+    private var reportedNumber = ""
+    private var countdownNumber = ""
+    // Accept or reject was issued for this episode; it is never issued twice.
+    private var episodeActed = false
+    private var overlayDismissed = false
+    private var overlayStateReady = false
+    private var overlayState by mutableStateOf(CallOverlayState())
+
+    private val fireCountdown = Runnable {
+        val pending = countdown ?: return@Runnable
+        countdown = null
+        if (!sessionActive || callState != TelephonyManager.CALL_STATE_RINGING || !isPhoneRinging()) {
+            endEpisode()
+            return@Runnable
+        }
+        episodeActed = true
+        autoHandle(pending.accept, overlayState.displayName)
+        dismissRingerOverlay()
+    }
+
+    private fun isPhoneRinging(): Boolean = try {
+        telecomManager.isRinging
+    } catch (e: SecurityException) {
+        Log.w(TAG, "Ringing state is not accessible", e)
+        false
+    }
 
     @Suppress("DEPRECATION")
     private val phoneStateListener = object : PhoneStateListener() {
         override fun onCallStateChanged(state: Int, incomingNumber: String?) {
             if (!listening) return
-            val number = incomingNumber.orEmpty()
+            val previousState = callState
+            val previousNumber = this@CallListener.incomingNumber
+            val sameEpisode = state == TelephonyManager.CALL_STATE_RINGING &&
+                previousState == TelephonyManager.CALL_STATE_RINGING
+            val reported = incomingNumber.orEmpty()
+            var number = reported
+            // A later report of the same ringing call may leave the number out; show the earlier one.
+            if (sameEpisode && number.isEmpty()) number = previousNumber
             callState = state
             if (state == TelephonyManager.CALL_STATE_OFFHOOK) activeCall = true
-            else if (state == TelephonyManager.CALL_STATE_IDLE) activeCall = false
+            else if (state == TelephonyManager.CALL_STATE_IDLE) {
+                activeCall = false
+                AutoAnsweredCall.clear()
+            }
             this@CallListener.incomingNumber = number
+            reportedNumber = if (state == TelephonyManager.CALL_STATE_RINGING) reported else ""
             appliedCallsMode = callsMode
+            appliedCallDelay = callDelaySeconds
             appliedOverlay = callOverlayEnabled
             onCallActiveChanged?.invoke(activeCall)
             if (!sessionActive) {
-                dismissRingerOverlay()
+                endEpisode()
                 return
+            }
+            // A report with another number than the countdown was started for, an empty one
+            // included: the countdown cannot be tied to one call, so the user decides.
+            if (sameEpisode && countdown != null && reported != countdownNumber) {
+                episodeAmbiguous = true
+                cancelCountdown()
             }
             when (state) {
                 TelephonyManager.CALL_STATE_RINGING -> handleIncomingCall(number)
                 TelephonyManager.CALL_STATE_OFFHOOK,
-                TelephonyManager.CALL_STATE_IDLE -> dismissRingerOverlay()
+                TelephonyManager.CALL_STATE_IDLE -> endEpisode()
             }
         }
     }
@@ -117,18 +197,32 @@ class CallListener @Inject constructor(
     fun setGameVisible(visible: Boolean) {
         gameVisible = visible
         ringerOverlay?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        // The game was hidden when the call came in, so there is no overlay yet.
+        if (visible && ringerOverlay == null && overlayStateReady && !overlayDismissed &&
+            !episodeActed && sessionActive && callOverlayEnabled &&
+            callState == TelephonyManager.CALL_STATE_RINGING) {
+            showRingerOverlay()
+        }
     }
 
     fun refreshInGameOptions() {
         if (!sessionActive) return
         val mode = callsMode
+        val delay = callDelaySeconds
         val overlay = callOverlayEnabled
         if (!overlay) dismissRingerOverlay()
-        if (callState == TelephonyManager.CALL_STATE_RINGING &&
-            (mode != appliedCallsMode || (mode == 0 && overlay != appliedOverlay))) {
+        val choiceChanged = mode != appliedCallsMode || (mode != 0 && delay != appliedCallDelay)
+        // With immediate handling there is no overlay, so toggling it changes nothing.
+        val overlayChanged = overlay != appliedOverlay && (mode == 0 || delay > 0)
+        if (callState == TelephonyManager.CALL_STATE_RINGING && (choiceChanged || overlayChanged)) {
+            if (choiceChanged) {
+                cancelCountdown()
+                countdownCancelled = false
+            }
             handleIncomingCall(incomingNumber)
         }
         appliedCallsMode = mode
+        appliedCallDelay = delay
         appliedOverlay = overlay
     }
 
@@ -139,6 +233,7 @@ class CallListener @Inject constructor(
             callState = currentState
             activeCall = currentState == TelephonyManager.CALL_STATE_OFFHOOK
             appliedCallsMode = callsMode
+            appliedCallDelay = callDelaySeconds
             appliedOverlay = callOverlayEnabled
             listening = true
             @Suppress("DEPRECATION")
@@ -155,47 +250,105 @@ class CallListener @Inject constructor(
         if (enabled) {
             refreshInGameOptions()
         } else {
-            dismissRingerOverlay()
+            // A call that connects suspends the session; its mark must survive until the route
+            // service has read it (cleared when the phone goes idle).
+            if (!isCallActive) AutoAnsweredCall.clear()
+            endEpisode()
         }
     }
 
     fun destroy() {
         setSessionActive(false)
+        AutoAnsweredCall.clear()
         listening = false
         @Suppress("DEPRECATION")
         telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE)
-        dismissRingerOverlay()
+        endEpisode()
     }
 
     private fun handleIncomingCall(incomingNumber: String) {
         if (!sessionActive) return
         onIncomingCall?.invoke()
-        val displayName = lookupContactName(incomingNumber).ifEmpty { incomingNumber }
+        if (episodeActed) return
+        val contactName = lookupContactName(incomingNumber)
+        val displayName = contactName.ifEmpty { incomingNumber }
+            .ifEmpty { context.getString(R.string.call_unknown_caller) }
+        val mode = callsMode
+        val delaySeconds = callDelaySeconds
+        val autoMode = mode == 1 || mode == 2
 
-        when (callsMode) {
-            1 -> {
+        if (autoMode && delaySeconds == 0) {
+            // No overlay or countdown for immediate handling; act once per episode.
+            cancelCountdown()
+            dismissRingerOverlay()
+            episodeActed = true
+            autoHandle(mode == 1, displayName)
+            return
+        }
+
+        // Keep a running countdown across ringing updates; start one only for this episode's first.
+        val wantAccept = if (autoMode && !countdownCancelled && !episodeAmbiguous) mode == 1 else null
+        var active = countdown
+        if (wantAccept == null) {
+            cancelCountdown()
+            active = null
+        } else if (active == null || active.accept != wantAccept) {
+            handler.removeCallbacks(fireCountdown)
+            val totalMs = delaySeconds * 1000L
+            active = CallCountdown(wantAccept, SystemClock.elapsedRealtime() + totalMs, totalMs)
+            countdown = active
+            countdownNumber = reportedNumber
+            handler.postDelayed(fireCountdown, totalMs)
+        }
+
+        val photo = if (callOverlayEnabled) loadContactPhoto(context, incomingNumber) else null
+        overlayState = CallOverlayState(displayName, contactName, photo, active)
+        overlayStateReady = true
+        if (callOverlayEnabled && !overlayDismissed) {
+            showRingerOverlay()
+        }
+    }
+
+    private fun autoHandle(accept: Boolean, displayName: String) {
+        if (accept) {
+            // The route service speaks only for calls marked here.
+            AutoAnsweredCall.mark()
+            try {
                 telecomManager.acceptRingingCall()
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.in_game_calls_received_number, displayName),
-                    Toast.LENGTH_SHORT
-                ).show()
-                return
+            } catch (e: Exception) {
+                AutoAnsweredCall.clear()
+                throw e
             }
-            2 -> {
-                telecomManager.endCall()
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.in_game_calls_rejected_number, displayName),
-                    Toast.LENGTH_SHORT
-                ).show()
-                return
-            }
+            Toast.makeText(
+                context,
+                context.getString(R.string.in_game_calls_received_number, displayName),
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            telecomManager.endCall()
+            Toast.makeText(
+                context,
+                context.getString(R.string.in_game_calls_rejected_number, displayName),
+                Toast.LENGTH_SHORT
+            ).show()
         }
+    }
 
-        if (callOverlayEnabled) {
-            showRingerOverlay(incomingNumber)
-        }
+    private fun cancelCountdown() {
+        handler.removeCallbacks(fireCountdown)
+        countdown = null
+        if (overlayState.countdown != null) overlayState = overlayState.copy(countdown = null)
+    }
+
+    /** The call stopped ringing, or the session ended: nothing of this episode may stay pending. */
+    private fun endEpisode() {
+        cancelCountdown()
+        countdownCancelled = false
+        episodeAmbiguous = false
+        episodeActed = false
+        overlayDismissed = false
+        overlayStateReady = false
+        dismissRingerOverlay()
     }
 
     private fun lookupContactName(phoneNumber: String): String {
@@ -217,10 +370,13 @@ class CallListener @Inject constructor(
         }
     }
 
-    private fun showRingerOverlay(incomingNumber: String) {
+    private fun showRingerOverlay() {
         if (!gameVisible || ringerOverlay != null) return
 
-        val sidebarX = appSettings.x
+        val safeTop = windowManager.currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            ).top
 
         val layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -231,15 +387,12 @@ class CallListener @Inject constructor(
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = if (sidebarX < 0)
-                Gravity.TOP or Gravity.END
-            else
-                Gravity.TOP or Gravity.START
-            x = 1
-            y = appSettings.y - 71.extDp
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = safeTop + 16.extDp
+            fitInsetsTypes = 0
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
-
-        val callerPhoto = loadContactPhoto(context, incomingNumber)
 
         val overlay = ComposeView(context).apply {
             repeatWhenAttached {
@@ -248,27 +401,29 @@ class CallListener @Inject constructor(
                         ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
                     )
                     setContent {
-                        val isDark = isSystemInDarkTheme()
-                        val scheme = if (isDark) dynamicDarkColorScheme(context)
-                                     else dynamicLightColorScheme(context)
-                        MaterialExpressiveTheme(
-                            colorScheme = scheme,
-                            motionScheme = MotionScheme.expressive(),
-                        ) {
+                        OverlayTheme(context) {
                             CallOverlay(
+                                state = overlayState,
                                 onAccept = accept@{
                                     if (!sessionActive) return@accept
+                                    cancelCountdown()
                                     telecomManager.acceptRingingCall()
                                     dismissRingerOverlay()
                                 },
                                 onReject = reject@{
                                     if (!sessionActive) return@reject
+                                    cancelCountdown()
                                     telecomManager.endCall()
                                     dismissRingerOverlay()
                                 },
-                                onDismiss = { dismissRingerOverlay() },
-                                alignRight = sidebarX < 0,
-                                callerPhoto = callerPhoto,
+                                onCancel = {
+                                    countdownCancelled = true
+                                    cancelCountdown()
+                                },
+                                onDismiss = {
+                                    overlayDismissed = true
+                                    dismissRingerOverlay()
+                                },
                             )
                         }
                     }
@@ -307,200 +462,194 @@ class CallListener @Inject constructor(
                 }
         } catch (_: SecurityException) {
             null
+        } catch (_: IOException) {
+            null
         }
     }
 }
 
 @Composable
-fun CallOverlay(
+internal fun CallOverlay(
+    state: CallOverlayState,
     onAccept: () -> Unit,
     onReject: () -> Unit,
+    onCancel: () -> Unit,
     onDismiss: () -> Unit,
-    alignRight: Boolean,
-    callerPhoto: ImageBitmap? = null
 ) {
-    var isVisible by remember { mutableStateOf(false) }
-    var isDismissing by remember { mutableStateOf(false) }
-    var btnPressed by remember { mutableStateOf(false) }
-
-    val scale by animateFloatAsState(
-        targetValue = when {
-            isDismissing -> 0f
-            isVisible -> 1f
-            else -> 0f
-        },
-        animationSpec = tween(250, easing = FastOutSlowInEasing),
-        label = "shrink_scale"
-    )
-
-    val fadeAlpha by animateFloatAsState(
-        targetValue = if (isDismissing) 0f else 1f,
-        animationSpec = tween(250),
-        label = "fade"
-    )
-
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
-
-    val buttonScale by animateFloatAsState(
-        targetValue = if (btnPressed) 0.85f else 1f,
-        animationSpec = tween(100, easing = LinearOutSlowInEasing),
-        label = "button_press"
-    )
-
-    var acceptAlpha by remember { mutableStateOf(1f) }
-    var photoAlpha by remember { mutableStateOf(0f) }
-
-    LaunchedEffect(Unit) {
-        isVisible = true
-        while (isVisible) {
-            acceptAlpha = 1f
-            photoAlpha = 0f
-            delay(1500)
-
-            animate(
-                initialValue = 1f,
-                targetValue = 0f,
-                animationSpec = tween(500)
-            ) { value, _ -> acceptAlpha = value }
-
-            animate(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = tween(500)
-            ) { value, _ -> photoAlpha = value }
-
-            delay(1500)
-
-            animate(
-                initialValue = 1f,
-                targetValue = 0f,
-                animationSpec = tween(500)
-            ) { value, _ -> photoAlpha = value }
+    val countdown = state.countdown
+    var now by remember(countdown) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(countdown) {
+        if (countdown == null) return@LaunchedEffect
+        while (true) {
+            withFrameMillis { now = SystemClock.elapsedRealtime() }
+            if (now >= countdown.endAtMs) break
         }
     }
+    val remainingMs = if (countdown == null) 0L
+        else (countdown.endAtMs - now).coerceIn(0L, countdown.totalMs)
+    val fraction = if (countdown == null || countdown.totalMs == 0L) 0f
+        else remainingMs.toFloat() / countdown.totalMs
+    val seconds = ((remainingMs + 999) / 1000).toInt()
 
-    LaunchedEffect(isDismissing) {
-        if (isDismissing) {
-            isVisible = false
-        }
+    val subtitle = when {
+        countdown == null -> stringResource(R.string.call_incoming)
+        countdown.accept -> stringResource(R.string.call_answering_in, seconds)
+        else -> stringResource(R.string.call_declining_in, seconds)
     }
 
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .graphicsLayer(
-                scaleX = scale,
-                scaleY = scale,
-                alpha = fadeAlpha
-            ),
-        contentAlignment = if (alignRight) Alignment.TopEnd else Alignment.TopStart
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = overlayBorder(),
+        shadowElevation = 8.dp,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .padding(12.dp)
-                .shadow(8.dp, CircleShape)
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(
-                onClick = {
-                    btnPressed = true
-                    onReject()
-                    isDismissing = true
-                },
+            CallAvatar(state)
+            Column(
                 modifier = Modifier
-                    .size(56.dp)
-                    .scale(buttonScale)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEF5350))
+                    .weight(1f, fill = false)
+                    .widthIn(min = 96.dp, max = 200.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.cd_reject),
-                    tint = Color.White.copy(alpha = pulseAlpha),
-                    modifier = Modifier.size(28.dp)
+                Text(
+                    text = state.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            Box(
-                modifier = Modifier.size(56.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                IconButton(
-                    onClick = {
-                        btnPressed = true
-                        onAccept()
-                        isDismissing = true
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = acceptAlpha }
-                        .scale(buttonScale)
-                        .clip(CircleShape)
-                        .background(Color(0xFF4CAF50))
+            if (countdown != null) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.height(48.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Call,
-                        contentDescription = stringResource(R.string.cd_accept),
-                        tint = Color.White.copy(alpha = pulseAlpha),
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                callerPhoto?.let { photo ->
-                    IconButton(
-                        onClick = {
-                            btnPressed = true
-                            onAccept()
-                            isDismissing = true
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = photoAlpha }
-                            .scale(buttonScale)
-                            .clip(CircleShape)
-                    ) {
-                        Image(
-                            bitmap = photo,
-                            contentDescription = stringResource(R.string.cd_caller_photo),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
-                    }
+                    Text(stringResource(android.R.string.cancel))
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable {
-                        isDismissing = true
-                        onDismiss()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
+            CallButton(
+                color = Color(0xFFEF5350),
+                icon = Icons.Filled.Close,
+                description = stringResource(R.string.cd_reject),
+                ringFraction = fraction.takeIf { countdown != null && !countdown.accept },
+                onClick = onReject,
+            )
+            CallButton(
+                color = Color(0xFF4CAF50),
+                icon = Icons.Filled.Call,
+                description = stringResource(R.string.cd_accept),
+                ringFraction = fraction.takeIf { countdown != null && countdown.accept },
+                onClick = onAccept,
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    imageVector = Icons.Filled.KeyboardArrowUp,
                     contentDescription = stringResource(R.string.cd_dismiss),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(24.dp),
                 )
             }
+        }
+    }
+}
+
+/** The photo; otherwise the contact name's initial; otherwise a person icon. */
+@Composable
+private fun CallAvatar(state: CallOverlayState) {
+    val initial = state.contactName.trim().takeIf { it.isNotEmpty() }
+        ?.let { String(Character.toChars(it.codePointAt(0))).uppercase() }
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            state.photo != null -> Image(
+                bitmap = state.photo,
+                contentDescription = stringResource(R.string.cd_caller_photo),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            initial != null -> Text(
+                text = initial,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            else -> Icon(
+                imageVector = Icons.Filled.Person,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+/** A 48 dp circle inside a 56 dp box; [ringFraction] drains an arc around it when set. */
+@Composable
+private fun CallButton(
+    color: Color,
+    icon: ImageVector,
+    description: String,
+    ringFraction: Float?,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .drawBehind {
+                if (ringFraction == null) return@drawBehind
+                val stroke = 3.dp.toPx()
+                val topLeft = Offset(stroke / 2, stroke / 2)
+                val arcSize = Size(size.width - stroke, size.height - stroke)
+                drawArc(
+                    color = color.copy(alpha = 0.25f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(stroke),
+                )
+                drawArc(
+                    color = color,
+                    startAngle = -90f,
+                    sweepAngle = 360f * ringFraction,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(color)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = Color.White,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }
