@@ -53,6 +53,10 @@ class SettingsFragment : Hilt_SettingsFragment() {
                 val preference = preferenceScreen.getPreference(index)
                 if (preference.key !in keep) preferenceScreen.removePreference(preference)
             }
+            // The tablet list already names the selected entry; do not repeat it above the rows.
+            if (section == "library_preferences") {
+                findPreference<Preference>("library_preferences")?.title = null
+            }
         }
     }
 

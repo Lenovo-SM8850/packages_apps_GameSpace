@@ -93,27 +93,31 @@ class SettingsActivity : Hilt_SettingsActivity() {
 
     @Composable
     private fun SettingsContent() {
-        val mainTitles = listOf(R.string.game_list_title, R.string.global_in_game_options_title)
-        val gameTitles = GameOptionGroup.entries.map { it.title }
-        val back = { if (globalOptionsOpen) globalOptionsOpen = false else finish() }
+        val tabletTitles = listOf(R.string.game_list_title) + GameOptionGroup.entries.map { it.title }
         val globalRows: @Composable () -> Unit = {
             GlobalScreenRows(editQuickApps) { editQuickApps = false }
         }
-        BackHandler(onBack = back)
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
             BoxWithConstraints(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val expanded = maxWidth >= 840.dp
+                // The tablet list keeps every entry visible, so back leaves the screen from any of them.
+                val back = { if (globalOptionsOpen && !expanded) globalOptionsOpen = false else finish() }
+                BackHandler(onBack = back)
                 Column(Modifier.fillMaxSize()) {
-                    OptionsHeader(stringResource(if (globalOptionsOpen) R.string.global_in_game_options_title
+                    OptionsHeader(stringResource(if (globalOptionsOpen && !expanded) R.string.global_in_game_options_title
                         else if (intent.hasExtra("referer")) R.string.settings_title else R.string.tile_settings),
                         onBack = back)
                     if (expanded) Row(Modifier.weight(1f).padding(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        OptionsCategories(if (globalOptionsOpen) gameTitles else mainTitles,
-                            if (globalOptionsOpen) globalCategory else 0, { selected ->
-                                if (globalOptionsOpen) globalCategory = selected
-                                else if (selected == 1) openGlobalInGameOptions()
-                            }, Modifier.width(340.dp))
+                        OptionsCategories(tabletTitles,
+                            if (globalOptionsOpen) globalCategory + 1 else 0, { selected ->
+                                if (selected == 0) globalOptionsOpen = false
+                                else {
+                                    globalCategory = selected - 1
+                                    globalOptionsOpen = true
+                                }
+                            }, Modifier.width(340.dp), sectionAt = 1,
+                            sectionTitle = R.string.global_in_game_options_title)
                         Surface(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow) {
                             if (globalOptionsOpen) {
@@ -186,7 +190,7 @@ class SettingsActivity : Hilt_SettingsActivity() {
 private fun GlobalScreenRows(editQuickApps: Boolean, onQuickAppsHandled: () -> Unit) {
     val context = LocalContext.current
     val settings = remember(context) { AppSettings(context) }
-    var opacity by remember { mutableIntStateOf(settings.menuOpacity) }
+    var opacity by remember { mutableIntStateOf(settings.menuOpacity.coerceIn(20, 100)) }
     var autoHide by remember { mutableStateOf(settings.handleAutoHide) }
     var picking by rememberSaveable { mutableStateOf(false) }
     // The dashboard can ask for the picker directly; consume the request once.
@@ -198,8 +202,8 @@ private fun GlobalScreenRows(editQuickApps: Boolean, onQuickAppsHandled: () -> U
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         SliderRow(stringResource(R.string.icon_idle_opacity_title), "$opacity%", opacity.toFloat(),
-            0f..100f, 0, groupedShape(0, 3)) { position ->
-            val next = position.roundToInt().coerceIn(0, 100)
+            20f..100f, 0, groupedShape(0, 3)) { position ->
+            val next = position.roundToInt().coerceIn(20, 100)
             if (next != opacity) {
                 opacity = next
                 settings.menuOpacity = next

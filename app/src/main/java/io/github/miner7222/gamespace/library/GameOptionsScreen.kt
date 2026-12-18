@@ -117,10 +117,17 @@ internal fun OptionsHeader(title: String, subtitle: String? = null, onBack: () -
 
 @Composable
 internal fun OptionsCategories(titles: List<Int>, selected: Int, onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier) {
+    modifier: Modifier = Modifier, sectionAt: Int = -1, sectionTitle: Int = 0) {
+    val sectioned = sectionAt in 1..titles.lastIndex
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         titles.forEachIndexed { index, title ->
-            Surface(shape = if (selected == index) RoundedCornerShape(50) else groupedShape(index, titles.size),
+            if (sectioned && index == sectionAt) Text(stringResource(sectionTitle),
+                Modifier.padding(start = 8.dp, top = 14.dp, bottom = 6.dp), fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.primary)
+            val shape = if (!sectioned) groupedShape(index, titles.size)
+                else if (index < sectionAt) groupedShape(index, sectionAt)
+                else groupedShape(index - sectionAt, titles.size - sectionAt)
+            Surface(shape = if (selected == index) RoundedCornerShape(50) else shape,
                 color = if (selected == index) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).selectable(selected == index,
