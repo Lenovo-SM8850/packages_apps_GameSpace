@@ -172,6 +172,11 @@ fun GamePanelCard(
         snackbar.currentSnackbarData?.dismiss()
         snackbar.showSnackbar(text)
     } }
+    val undoLabel = stringResource(R.string.library_undo)
+    val undoable: (String, () -> Unit) -> Unit = { text, undo -> scope.launch {
+        snackbar.currentSnackbarData?.dismiss()
+        if (snackbar.showSnackbar(text, undoLabel, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) undo()
+    } }
     val aspect = tileRepository.catalogue.filterIsInstance<GameAspectRatioTile>().firstOrNull()
     DisposableEffect(aspect) {
         val listener: (String) -> Unit = { message(it) }
@@ -218,7 +223,7 @@ fun GamePanelCard(
                             onBack = { optionsOpen = false })
                     } else if (editing) {
                         TileEditPanel(tileRepository, apps, mainCount, columns, tablet, compact,
-                            onClose = { editing = false }, onMessage = message,
+                            onClose = { editing = false }, onMessage = message, onUndoable = undoable,
                             onEditApps = {
                                 onDismiss()
                                 context.startActivity(Intent(context, SettingsActivity::class.java)
@@ -839,7 +844,7 @@ fun QuickStartAppSidebar(apps: List<AppInfo>, compact: Boolean = false,
 
 @Composable
 fun TileEditPanel(repository: TileRepository, apps: List<AppInfo>, mainCount: Int, columns: Int,
-    tablet: Boolean, compact: Boolean, onClose: () -> Unit, onMessage: (String) -> Unit, onEditApps: () -> Unit) {
+    tablet: Boolean, compact: Boolean, onClose: () -> Unit, onMessage: (String) -> Unit, onUndoable: (String, () -> Unit) -> Unit, onEditApps: () -> Unit) {
     val context = LocalContext.current
     val drag = remember(repository, columns) { TileDragDropState(repository.tiles.toList(), columns) }
     var gridOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -869,9 +874,13 @@ fun TileEditPanel(repository: TileRepository, apps: List<AppInfo>, mainCount: In
             .padding(horizontal = px).padding(top = if (compact) 6.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.dashboard_edit), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             TextButton(modifier = Modifier.semantics { contentDescription = context.getString(R.string.tile_reset_to_default) }, onClick = {
+                val previous = drag.tileIds()
                 repository.resetToDefault()
                 drag.replaceTiles(repository.tiles.toList())
-                onMessage(context.getString(R.string.dashboard_reset))
+                onUndoable(context.getString(R.string.dashboard_reset)) {
+                    repository.updateTileSelection(previous)
+                    drag.replaceTiles(repository.tiles.toList())
+                }
             }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.dashboard_reset_short), fontSize = 12.sp) }
             Button(onClick = { save(); onClose() }, contentPadding = PaddingValues(horizontal = 12.dp)) {
                 Text(stringResource(R.string.dashboard_done), fontSize = 12.sp)
@@ -1002,15 +1011,11 @@ private fun SheetGrip() {
 
 @Composable
 private fun MoreDivider() {
-    Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)))
-        Row(Modifier.height(28.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
-            .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-            Text(stringResource(R.string.dashboard_more_starts), fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
+    Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.dashboard_more_starts), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
     }
 }
 
