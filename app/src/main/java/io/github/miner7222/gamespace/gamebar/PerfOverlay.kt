@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.preference.PreferenceManager
 import io.chaldeaprjkt.gamespace.R
+import io.chaldeaprjkt.gamespace.data.AppSettings
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -171,13 +173,30 @@ fun perfValueText(item: PerfItem, fps: String, values: PerfValues, batteryTemp: 
     }
 }
 
+@Composable
+private fun OverlaySwitch(title: String, summary: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+        .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (summary != null) Text(summary, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
 /**
- * The overlay's items: a check shows an item, the handle moves it. The order runs left to right
- * on the overlay. At least one item stays shown.
+ * The overlay's options and its items: a check shows an item, the handle moves it. The order runs
+ * left to right on the overlay. At least one item stays shown.
  */
 @Composable
 fun androidx.compose.foundation.layout.BoxScope.PerfOverlaySheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val settings = remember(context) { AppSettings(context) }
+    var compact by remember { mutableStateOf(settings.statsOverlayCompact) }
+    var touchThrough by remember { mutableStateOf(settings.statsOverlayTouchThrough) }
     val entries = remember { PerfOverlayItems.entries(context).value.toMutableStateList() }
     val rowHeight = 52.dp
     val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
@@ -185,6 +204,16 @@ fun androidx.compose.foundation.layout.BoxScope.PerfOverlaySheet(onDismiss: () -
     var offset by remember { mutableFloatStateOf(0f) }
     val save = { PerfOverlayItems.save(context, entries) }
     DashboardDetailSheet(stringResource(R.string.tile_fps_info), onBack = onDismiss) {
+        OverlaySwitch(stringResource(R.string.perf_overlay_compact), null, compact) {
+            compact = it
+            settings.statsOverlayCompact = it
+        }
+        OverlaySwitch(stringResource(R.string.perf_overlay_touch_through),
+            stringResource(R.string.perf_overlay_touch_through_summary), touchThrough) {
+            touchThrough = it
+            settings.statsOverlayTouchThrough = it
+        }
+        Spacer(Modifier.height(16.dp))
         Text(stringResource(R.string.perf_overlay_items_summary),
             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

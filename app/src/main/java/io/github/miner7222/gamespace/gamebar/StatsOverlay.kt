@@ -3,6 +3,7 @@
 package io.github.miner7222.gamespace.gamebar
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Handler
@@ -41,11 +42,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -85,6 +83,11 @@ class StatsOverlay(
             return true
         }
     }, handler).apply { setIsLongpressEnabled(false) }
+    // Held strongly because the preference store keeps its listeners weakly.
+    private val optionsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == AppSettings.KEY_STATS_OVERLAY_COMPACT ||
+            key == AppSettings.KEY_STATS_OVERLAY_TOUCH_THROUGH) applyOptions()
+    }
     private val idle = mutableStateOf(false)
     private val timeout = Runnable { idle.value = true }
     private var pointerId = MotionEvent.INVALID_POINTER_ID
@@ -108,7 +111,9 @@ class StatsOverlay(
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         preferMinimalPostProcessing = true
         // Re-centring after a size change must jump, not glide in from the old frame.
-        privateFlags = privateFlags or WindowManager.LayoutParams.PRIVATE_FLAG_NO_MOVE_ANIMATION
+        privateFlags = privateFlags or WindowManager.LayoutParams.PRIVATE_FLAG_NO_MOVE_ANIMATION or
+            // Touches that pass through an opaque window reach the game only when it is trusted.
+            WindowManager.LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY
     }
     private val sizeListener = View.OnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
         val width = right - left
@@ -131,11 +136,15 @@ class StatsOverlay(
             pointerId = MotionEvent.INVALID_POINTER_ID
             val current = view
             view = null
-            if (current != null) runCatching { wm.removeViewImmediate(current) }
+            if (current != null) {
+                appSettings.unregisterPreferenceListener(optionsListener)
+                runCatching { wm.removeViewImmediate(current) }
+            }
             return
         }
         if (view != null) return
         landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        applyOptions()
         restorePosition()
         idle.value = false
         val content = ComposeView(context)
@@ -159,6 +168,7 @@ class StatsOverlay(
             }
         }
         view = window
+        appSettings.registerPreferenceListener(optionsListener)
         try {
             wm.addView(window, params)
             scheduleIdle()
@@ -293,6 +303,22 @@ class StatsOverlay(
         appSettings.statsOverlayCompact = compact.value
     }
 
+    private fun applyOptions() {
+        compact.value = appSettings.statsOverlayCompact
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val flags = if (appSettings.statsOverlayTouchThrough) params.flags or flag
+            else params.flags and flag.inv()
+        if (flags == params.flags) return
+        // A window that stops taking touches gets no end for a running drag, so end it here.
+        cancelGestures()
+        saveDragPosition()
+        pointerId = MotionEvent.INVALID_POINTER_ID
+        dragging = false
+        params.flags = flags
+        updateLayout()
+        scheduleIdle()
+    }
+
     private fun updateLayout() {
         view?.let { runCatching { wm.updateViewLayout(it, params) } }
     }
@@ -328,7 +354,6 @@ private fun StatsStrip(fpsText: String, idle: Boolean, compact: Boolean, items: 
     val battery = rememberBatteryInfo()
     val severe = rememberThermalSevere()
     val hotText = stringResource(R.string.thermal_hot)
-    val hotColor = MaterialTheme.colorScheme.error
     val values by rememberPerfValues(items.toSet())
     val opacity = animateFloatAsState(if (idle) 0.7f else 1f,
         animationSpec = tween(if (idle) 350 else 0), label = "statsOpacity")
@@ -336,32 +361,24 @@ private fun StatsStrip(fpsText: String, idle: Boolean, compact: Boolean, items: 
         Triple(perfValueText(item, fpsText, values, battery.temperatureC, battery.level),
             stringResource(item.labelRes), stringResource(item.nameRes))
     }
-    Box(Modifier.height(if (compact) 28.dp else 48.dp)
+    Box(Modifier.heightIn(min = if (compact) 28.dp else 48.dp)
         .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayPanelAlpha()),
             RoundedCornerShape(16.dp))
         .border(overlayBorder(), RoundedCornerShape(16.dp))
         .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 2.dp else 4.dp),
         contentAlignment = Alignment.Center) {
         if (compact) {
-            // Without labels the frame rate carries its unit, as the clocks do.
-            val fpsUnit = stringResource(R.string.perf_value_fps, "%s")
-            Text(buildAnnotatedString {
-                shown.zip(items).forEachIndexed { index, (entry, item) ->
-                    if (index > 0) append(" · ")
-                    if (item == PerfItem.FPS && entry.first != "–") append(fpsUnit.format(entry.first))
-                    else if (severe && item in TemperatureItems) withStyle(SpanStyle(color = hotColor)) { append(entry.first) }
-                    else append(entry.first)
+            // Wraps instead of squeezing the last items when large text makes the strip too wide.
+            FlowRow(Modifier.graphicsLayer { alpha = opacity.value }
+                .clearAndSetSemantics {
+                    contentDescription = shown.joinToString(", ") { "${it.third}: ${it.first}" }
+                    if (severe && items.any { it in TemperatureItems }) stateDescription = hotText
+                }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                shown.zip(items).forEach { (entry, item) ->
+                    CompactValue(entry.first, entry.second, item, hot = severe && item in TemperatureItems)
                 }
-            },
-                Modifier.graphicsLayer { alpha = opacity.value }
-                    .clearAndSetSemantics {
-                        contentDescription = shown.joinToString(" · ") { "${it.third}: ${it.first}" }
-                        if (severe && items.any { it in TemperatureItems }) stateDescription = hotText
-                    },
-                color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, lineHeight = 20.sp,
-                fontWeight = FontWeight.Bold, maxLines = 1,
-                style = TextStyle(fontFeatureSettings = "tnum"))
-        } else Row(Modifier.fillMaxHeight().graphicsLayer { alpha = opacity.value },
+            }
+        } else Row(Modifier.graphicsLayer { alpha = opacity.value },
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val width = rememberStatWidth()
@@ -370,6 +387,19 @@ private fun StatsStrip(fpsText: String, idle: Boolean, compact: Boolean, items: 
                     if (severe && item in TemperatureItems) hotText else null)
             }
         }
+    }
+}
+
+/** A value after its label; the frame rate has its unit instead of a label. */
+@Composable
+private fun CompactValue(value: String, label: String, item: PerfItem, hot: Boolean) {
+    val color = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (item != PerfItem.FPS) Text(label, color = if (hot) color.error else color.onSurfaceVariant,
+            fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(if (item == PerfItem.FPS && value != "–") stringResource(R.string.perf_value_fps, value) else value,
+            color = if (hot) color.error else color.onSurface, fontSize = 14.sp, lineHeight = 20.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
     }
 }
 

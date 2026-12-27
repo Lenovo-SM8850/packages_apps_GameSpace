@@ -331,6 +331,9 @@
     <string name="options_touch">Touch</string>
     <string name="game_performance">Game Tuner</string>
     <string name="global_in_game_options_title">Global in-game options</string>
+    <string name="perf_overlay_compact">Compact view</string>
+    <string name="perf_overlay_touch_through">Touch through</string>
+    <string name="perf_overlay_touch_through_summary">Taps on the overlay reach the game. Turn off to move it.</string>
     <string name="perf_overlay_items_title">Overlay items</string>
     <string name="perf_overlay_items_summary">Up to 5 items can be shown.</string>
     <string name="perf_overlay_move">Move %1$s</string>

@@ -56,8 +56,13 @@ class AppSettings @Inject constructor(private val context: Context) {
         set(point) = db.edit().putBoolean("show_fps", point).apply()
 
     var statsOverlayCompact: Boolean
-        get() = db.getBoolean("stats_overlay_compact", false)
-        set(value) = db.edit().putBoolean("stats_overlay_compact", value).apply()
+        get() = db.getBoolean(KEY_STATS_OVERLAY_COMPACT, false)
+        set(value) = db.edit().putBoolean(KEY_STATS_OVERLAY_COMPACT, value).apply()
+
+    /** Touches on the overlay go to the game; it cannot be moved then. */
+    var statsOverlayTouchThrough: Boolean
+        get() = db.getBoolean(KEY_STATS_OVERLAY_TOUCH_THROUGH, false)
+        set(value) = db.edit().putBoolean(KEY_STATS_OVERLAY_TOUCH_THROUGH, value).apply()
 
     /** The overlay's saved centre x and top y. */
     fun statsOverlayPosition(landscape: Boolean): Pair<Int, Int>? {
@@ -260,6 +265,8 @@ class AppSettings @Inject constructor(private val context: Context) {
         const val KEY_AUTO_DND = "gamespace_auto_dnd"
         const val KEY_WIFI_LOW_LATENCY = "gamespace_wifi_low_latency"
         const val KEY_PULSE_BASS_DISABLE = "gamespace_pulse_bass_haptics_disabled"
+        const val KEY_STATS_OVERLAY_COMPACT = "stats_overlay_compact"
+        const val KEY_STATS_OVERLAY_TOUCH_THROUGH = "gamespace_stats_overlay_touch_through"
         const val KEY_CROSSHAIR_PREFIX = "crosshair_"
         const val KEY_CROSSHAIR_GAMES = "crosshair_games"
         const val KEY_CROSSHAIR_STYLE = "crosshair_style"
