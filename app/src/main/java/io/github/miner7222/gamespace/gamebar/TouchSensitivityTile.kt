@@ -23,22 +23,26 @@ class TouchSensitivityTile(private val context: Context,
     override val shortLabel = context.shortLabel(R.string.tile_touch_sensitivity_short)
     override val description = label
     override val icon = R.drawable.materialsymbols_ic_touch_app_rounded_filled
-    /** On unless high polling is off and the tap, move and edge values are the defaults. */
+    /** On only when a value differs from its default. */
     override val isEnabled: Boolean
         get() {
             revision()
-            return TouchSensitivitySettings.highPolling(context) ||
+            return TouchSensitivitySettings.highPolling(context) !=
+                (TouchSensitivitySettings.DEFAULT_HIGH_POLLING == 1) ||
                 TouchSensitivitySettings.tap(context) != TouchSensitivitySettings.DEFAULT_TAP ||
                 TouchSensitivitySettings.move(context) != TouchSensitivitySettings.DEFAULT_MOVE ||
                 TouchSensitivitySettings.edge(context) != TouchSensitivitySettings.DEFAULT_EDGE
         }
 
+    override val valueLine: String
+        get() = context.getString(if (isEnabled) R.string.tile_value_custom else R.string.tile_value_default)
+
     /** Pen input turns high polling off for the session, which holds a requested high polling back. */
-    override val limited: Boolean
+    override val limitReason: String?
         get() {
             revision()
-            return TouchSensitivitySettings.penInput(context) &&
-                TouchSensitivitySettings.highPolling(context)
+            return if (TouchSensitivitySettings.penInput(context) && TouchSensitivitySettings.highPolling(context))
+                context.getString(R.string.tile_reason_pen_input) else null
         }
 
     @Composable

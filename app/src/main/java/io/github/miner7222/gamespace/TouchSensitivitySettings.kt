@@ -20,6 +20,7 @@ object TouchSensitivitySettings {
     const val DEFAULTS = "gamespace_touch_defaults"
     private const val KEY_MIGRATED = "touch_sensitivity_migrated"
 
+    const val DEFAULT_HIGH_POLLING = 1
     const val DEFAULT_TAP = 11
     const val DEFAULT_MOVE = 4
     const val DEFAULT_EDGE = 1
@@ -28,7 +29,7 @@ object TouchSensitivitySettings {
     private val lock = Any()
 
     fun highPolling(context: Context): Boolean =
-        read(context, KEY_HIGH_POLLING, 1) == 1
+        read(context, KEY_HIGH_POLLING, DEFAULT_HIGH_POLLING) == 1
 
     fun setHighPolling(context: Context, enabled: Boolean) {
         write(context, KEY_HIGH_POLLING, if (enabled) 1 else 0)
@@ -228,7 +229,7 @@ object TouchSensitivitySettings {
     }
 
     private fun defaultFor(key: String): Int = when (key) {
-        KEY_HIGH_POLLING -> 1
+        KEY_HIGH_POLLING -> DEFAULT_HIGH_POLLING
         KEY_TAP -> DEFAULT_TAP
         KEY_MOVE -> DEFAULT_MOVE
         KEY_EDGE -> DEFAULT_EDGE

@@ -718,11 +718,14 @@ fun TileButton(tile: TileAction, modifier: Modifier = Modifier, tablet: Boolean 
     val alert = record || notice != null
     val color = MaterialTheme.colorScheme
     val inner = overlayInnerAlpha()
-    // An enabled tile held back by another setting takes the tertiary colour, without a text.
-    val limited = !alert && active && tile.limited
+    // A tile that is set but has no effect now takes the tertiary colour and shows the reason.
+    val limitReason = if (alert) null else tile.limitReason
+    val limited = limitReason != null
+    // A one-shot action keeps no state, so it is outlined instead of filled.
+    val action = tile.kind == TileKind.ACTION
     val background by animateColorAsState(if (alert) color.errorContainer
         else if (limited) color.tertiaryContainer else if (active) color.primaryContainer
-        else color.surfaceContainerHighest.copy(alpha = inner))
+        else if (action) Color.Transparent else color.surfaceContainerHighest.copy(alpha = inner))
     val foreground = if (alert) color.onErrorContainer else if (limited) color.onTertiaryContainer
         else if (active) color.onPrimaryContainer else color.onSurfaceVariant
     val radius by animateDpAsState(if (active || record) 22.dp else 16.dp)
@@ -732,6 +735,22 @@ fun TileButton(tile: TileAction, modifier: Modifier = Modifier, tablet: Boolean 
         RecordingPhase.STARTING -> stringResource(R.string.dashboard_record_starting)
         else -> null
     } else if (tile.kind == TileKind.CYCLE || tile.kind == TileKind.DIALOG) tile.valueLine else null
+    val allGames = if (tile.sessionOption?.globalOnly == true) stringResource(R.string.tile_all_games) else null
+    val stateLine = when {
+        tile.id == "screen_record" && value != null -> value
+        limitReason != null -> limitReason
+        allGames != null && value != null -> stringResource(R.string.tile_value_all_games, value)
+        tile.kind == TileKind.TOGGLE -> allGames
+            ?: stringResource(if (enabled) R.string.dashboard_on else R.string.dashboard_off)
+        else -> value
+    }
+    // Without room for a state under a two-line name, the colour alone shows it; a recording still shows its time.
+    val textHeight = with(LocalDensity.current) {
+        (if (compact) 13.sp else if (tablet) 16.sp else 14.sp).toDp() * 2 +
+            (if (compact || !tablet) 12.sp else 14.sp).toDp()
+    }
+    val showStateLine = tile.kind != TileKind.TOGGLE || value != null ||
+        height >= textHeight + if (tablet) 0.dp else 26.dp
     val label = if (record) stringResource(R.string.dashboard_recording)
         else tile.label
     val shortLabel = if (record) null else tile.shortLabel
@@ -741,6 +760,7 @@ fun TileButton(tile: TileAction, modifier: Modifier = Modifier, tablet: Boolean 
     val detailLabel = if (onDetail == null) null
         else if (tile.id == "fps_info") stringResource(R.string.perf_overlay_items_title) else label
     Box(modifier.height(height).clip(RoundedCornerShape(radius)).background(background)
+        .then(if (action && !alert) Modifier.border(1.dp, color.outlineVariant, RoundedCornerShape(radius)) else Modifier)
         .combinedClickable(onClick = onClick, onClickLabel = actionLabel, onLongClickLabel = defaultLabel,
             onLongClick = if (tile.isSessionTile) onDefault else null)
         .semantics(mergeDescendants = true) {
@@ -749,6 +769,8 @@ fun TileButton(tile: TileAction, modifier: Modifier = Modifier, tablet: Boolean 
             role = if (tile.kind == TileKind.TOGGLE) Role.Switch else Role.Button
             stateDescription = listOfNotNull(
                 if (tile.kind == TileKind.TOGGLE) context.getString(if (enabled) R.string.dashboard_on else R.string.dashboard_off) else null,
+                limitReason,
+                allGames,
                 if (changed) context.getString(R.string.dashboard_session_changed) else null).joinToString(", ")
         }, contentAlignment = Alignment.Center) {
         val text: @Composable () -> Unit = {
@@ -759,7 +781,7 @@ fun TileButton(tile: TileAction, modifier: Modifier = Modifier, tablet: Boolean 
                     color = foreground, fontWeight = if (active || record) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 2,
                     textAlign = if (tablet) TextAlign.Start else TextAlign.Center)
-                if (!value.isNullOrBlank()) Text(value, fontSize = if (compact && height < 55.dp) 9.sp
+                if (showStateLine && !stateLine.isNullOrBlank()) Text(stateLine, fontSize = if (compact && height < 55.dp) 9.sp
                     else if (compact || !tablet) 10.sp else 11.sp, fontWeight = FontWeight.Normal,
                     lineHeight = if (compact && height < 55.dp) 11.sp else if (compact || !tablet) 12.sp else 14.sp,
                     // A recording or held-back tile keeps its value readable on the tinted background.

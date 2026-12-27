@@ -131,8 +131,8 @@ interface TileAction {
      * was chosen yet, so the caller opens the picker.
      */
     fun toggleLastChoice(): Boolean = false
-    /** A setting that holds the tile back, shown in the attention colour without a text. */
-    val limited: Boolean get() = false
+    /** Why the tile has no effect now although it is set, or null; the tile then uses the tertiary colour. */
+    val limitReason: String? get() = null
 }
 
 class ToggleableTile(
@@ -148,12 +148,14 @@ class ToggleableTile(
     private val readSavedDifference: () -> Boolean = { false },
     private val readValueLine: (() -> String?)? = null,
     override val shortLabel: String? = null,
+    private val readLimitReason: () -> String? = { null },
 ) : TileAction {
     override val differsFromSaved: Boolean get() = readSavedDifference()
     override val kind = TileKind.TOGGLE
     override val isAvailable: Boolean get() = available()
     override val isEnabled: Boolean get() = state.value
     override val valueLine: String? get() = readValueLine?.invoke()
+    override val limitReason: String? get() = readLimitReason()
     @Composable override fun observeEnabled(): State<Boolean> = rememberUpdatedState(state.value)
     override fun toggle() {
         if (!isAvailable) return
@@ -271,6 +273,18 @@ class TileRepository @Inject constructor(
 
     fun stopRecording() {
         if (listening && recordingState.value.phase == RecordingPhase.ACTIVE) toggles.stopScreenRecord()
+    }
+
+    private val gameFullscreen = mutableStateOf(true)
+
+    /** Split screen and windows hide the overlays that cross the whole display. */
+    fun setGameFullscreen(fullscreen: Boolean) { gameFullscreen.value = fullscreen }
+
+    private fun fullscreenReason(on: Boolean): String? =
+        if (on && !gameFullscreen.value) context.getString(R.string.tile_reason_full_screen) else null
+
+    private fun reportFullscreenOnly(id: String, on: Boolean) {
+        if (on && !gameFullscreen.value) reportActionMessage(id, context.getString(R.string.tile_full_screen_only))
     }
 
     fun reportActionMessage(id: String, message: String) {
@@ -832,7 +846,11 @@ class TileRepository @Inject constructor(
                 shortLabel = context.shortLabel(R.string.tile_danmaku_short),
                 icon = R.drawable.materialsymbols_ic_forum_rounded_filled,
                 state = notificationState,
-                setter = { gameSession.saveOption(GameOption.DANMAKU, if (it) 1 else 0) }
+                readLimitReason = { fullscreenReason(notificationState.value) },
+                setter = {
+                    gameSession.saveOption(GameOption.DANMAKU, if (it) 1 else 0)
+                    reportFullscreenOnly("notification", it)
+                }
             )
         )
 
@@ -967,10 +985,12 @@ class TileRepository @Inject constructor(
                 label = context.getString(R.string.tile_crosshair),
                 icon = R.drawable.materialsymbols_ic_point_scan_rounded_filled,
                 state = crosshairState,
+                readLimitReason = { fullscreenReason(crosshairState.value) },
                 setter = { enabled ->
                     // Remembered for the running game only; another game keeps its own choice.
                     crosshairGame?.let { appSettings.setCrosshairEnabled(it, enabled) }
                     crosshairState.value = appSettings.isCrosshairEnabled(crosshairGame)
+                    reportFullscreenOnly("crosshair", crosshairState.value)
                 }
             )
         )

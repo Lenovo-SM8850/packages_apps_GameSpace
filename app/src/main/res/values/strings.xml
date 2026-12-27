@@ -234,6 +234,18 @@
     <string name="tile_ringer_sound">Sound</string>
     <string name="tile_ringer_vibrate">Vibrate</string>
     <string name="tile_ringer_mute">Mute</string>
+    <!-- State line of a tile whose setting is shared by every game. -->
+    <string name="tile_all_games">All games</string>
+    <!-- 1: the tile's current value, such as Vibrate. -->
+    <string name="tile_value_all_games">%1$s, all games</string>
+    <string name="tile_value_default">Default</string>
+    <string name="tile_value_custom">Custom</string>
+    <!-- State lines of a tile that is on but has no effect now. -->
+    <string name="tile_reason_full_screen">Full screen only</string>
+    <string name="tile_reason_fps_60">60 FPS limit</string>
+    <string name="tile_reason_pen_input">Pen input on</string>
+    <!-- Message after turning on the crosshair or bullet notifications in split screen. -->
+    <string name="tile_full_screen_only">Shows only in full screen</string>
     <string name="tile_reset_to_default">Reset to default</string>
     <string name="show_status_at_game_start_title">Show status at game start</string>
     <string name="game_memory_cleanup_ran">Background cleanup ran</string>

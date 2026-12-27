@@ -503,6 +503,7 @@ class SessionService : Hilt_SessionService() {
         val fullscreen = frameworkGameVisible && gamePackage != null &&
             !suspended && sidebar.gameTaskFullscreen
         session.setGameWindowed(!fullscreen)
+        tileRepository.setGameFullscreen(fullscreen)
         danmakuService.setGameVisible(fullscreen)
         updateWindowBlurs(fullscreen)
     }

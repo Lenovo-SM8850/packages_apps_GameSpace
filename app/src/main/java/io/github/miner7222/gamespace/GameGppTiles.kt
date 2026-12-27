@@ -313,7 +313,8 @@ class GameFrameInterpTile @Inject constructor(
         get() = if (superResolution.isEnabled) context.getString(R.string.frame_interp_super_resolution_note) else null
 
     /** Super resolution caps the source frames, which holds interpolation back. */
-    override val limited: Boolean get() = superResolution.isEnabled
+    override val limitReason: String?
+        get() = if (isEnabled && superResolution.isEnabled) context.getString(R.string.tile_reason_fps_60) else null
 
     override fun optionLabel(value: Int): String = context.getString(when (value) {
         1 -> R.string.frame_interp_2x
