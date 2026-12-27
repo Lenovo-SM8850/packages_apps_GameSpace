@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 
@@ -28,10 +29,12 @@ import com.android.settingslib.widget.SettingsBasePreferenceFragment
 import dagger.hilt.android.AndroidEntryPoint
 
 import io.chaldeaprjkt.gamespace.R
+import io.github.miner7222.gamespace.backup.SettingsBackup
 import io.github.miner7222.gamespace.library.HideGamesPreference
 import io.github.miner7222.gamespace.library.LibraryActivity
 import io.chaldeaprjkt.gamespace.utils.di.ServiceViewEntryPoint
 import io.chaldeaprjkt.gamespace.utils.entryPointOf
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint(SettingsBasePreferenceFragment::class)
 class SettingsFragment : Hilt_SettingsFragment() {
@@ -48,7 +51,8 @@ class SettingsFragment : Hilt_SettingsFragment() {
         setPreferencesFromResource(R.xml.root_preferences, rootKey)
         arguments?.getString("section")?.let { section ->
             val keep = if (section == "main")
-                setOf("library_preferences", "global_in_game_options") else setOf(section)
+                setOf("library_preferences", "global_in_game_options", "backup_preferences")
+                else setOf(section, "backup_preferences")
             for (index in preferenceScreen.preferenceCount - 1 downTo 0) {
                 val preference = preferenceScreen.getPreference(index)
                 if (preference.key !in keep) preferenceScreen.removePreference(preference)
@@ -118,11 +122,25 @@ class SettingsFragment : Hilt_SettingsFragment() {
                 true
             }
         }
-
+        findPreference<Preference>("settings_backup")?.setOnPreferenceClickListener {
+            (activity as? SettingsActivity)?.backup?.save()
+            true
+        }
+        findPreference<Preference>("settings_restore")?.setOnPreferenceClickListener {
+            (activity as? SettingsActivity)?.backup?.pick()
+            true
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            SettingsBackup.restored.collect { refresh() }
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        refresh()
+    }
+
+    private fun refresh() {
         findPreference<androidx.preference.ListPreference>("gamespace_default_game_mode")?.value =
             systemSettings.libraryDefaultMode.toString()
         findPreference<SwitchPreferenceCompat>("gamespace_auto_game_detect")?.isChecked =

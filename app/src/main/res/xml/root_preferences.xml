@@ -55,4 +55,19 @@
         android:title="@string/global_in_game_options_title"
         android:persistent="false" />
 
+    <PreferenceCategory
+        android:key="backup_preferences"
+        android:title="@string/settings_backup_category">
+        <Preference
+            android:key="settings_backup"
+            android:title="@string/settings_backup_title"
+            android:summary="@string/settings_backup_summary"
+            android:persistent="false" />
+
+        <Preference
+            android:key="settings_restore"
+            android:title="@string/settings_restore_title"
+            android:persistent="false" />
+    </PreferenceCategory>
+
 </PreferenceScreen>

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import io.github.miner7222.gamespace.backup.SettingsBackup
 
 /** Publishes per-user game requests from live sessions, with shared startup and shutdown cleanup. */
 object SidebarVisibility {
@@ -48,6 +49,7 @@ class SidebarStateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // A cold process has no live session, including after a crash, reboot or update.
         SidebarVisibility.refresh(context)
+        SettingsBackup.recover(context)
         SessionRecovery.recoverIfIdle(context)
     }
 }

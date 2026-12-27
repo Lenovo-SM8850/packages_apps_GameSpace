@@ -6,6 +6,7 @@ import dagger.hilt.components.SingletonComponent
 import io.chaldeaprjkt.gamespace.data.AppSettings
 import io.chaldeaprjkt.gamespace.data.GameSession
 import io.chaldeaprjkt.gamespace.data.SystemSettings
+import io.chaldeaprjkt.gamespace.gamebar.tiles.TileRepository
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
 import io.chaldeaprjkt.gamespace.utils.ScreenUtils
 
@@ -18,4 +19,5 @@ interface ServiceViewEntryPoint {
     fun screenUtils(): ScreenUtils
     fun gameModeUtils(): GameModeUtils
     fun gameSession(): GameSession
+    fun tileRepository(): TileRepository
 }

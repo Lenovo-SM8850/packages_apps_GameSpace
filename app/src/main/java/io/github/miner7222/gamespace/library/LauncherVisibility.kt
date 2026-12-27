@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.UserHandle
 import android.os.UserManager
 import android.provider.Settings
+import io.github.miner7222.gamespace.backup.SettingsBackup
 
 object LibraryKeys {
     const val GAMES = "gamespace_game_list"
@@ -19,13 +20,16 @@ object LibraryKeys {
     const val EXCEPTIONS = "gamespace_home_exceptions"
     const val HIDDEN = "gamespace_launcher_hidden_packages"
     const val SORT = "gamespace_library_sort"
+    const val AUTO_DETECT = "gamespace_auto_game_detect"
+    const val DENIED = "gamespace_denied_list"
 }
 
 /** Materializes the per-user launcher contract even when no activity is open. */
 object LauncherVisibility {
+    /** False when the list could not be written. */
     @Synchronized
-    fun sync(context: Context, userId: Int) {
-        if (userId < 0) return
+    fun sync(context: Context, userId: Int): Boolean {
+        if (userId < 0) return true
         val resolver = context.contentResolver
         val enabled = Settings.Secure.getIntForUser(resolver, LibraryKeys.HIDE, 0, userId) == 1
         val exceptions = Settings.Secure.getStringForUser(resolver, LibraryKeys.EXCEPTIONS, userId)
@@ -34,9 +38,8 @@ object LauncherVisibility {
             .orEmpty().split(';').map { it.substringBefore('=') }
             .filter { it.isNotEmpty() && it != context.packageName && it !in exceptions }
             .distinct().sorted().joinToString(",") else ""
-        if (Settings.Secure.getStringForUser(resolver, LibraryKeys.HIDDEN, userId).orEmpty() != hidden) {
+        return Settings.Secure.getStringForUser(resolver, LibraryKeys.HIDDEN, userId).orEmpty() == hidden ||
             Settings.Secure.putStringForUser(resolver, LibraryKeys.HIDDEN, hidden, userId)
-        }
     }
 }
 
@@ -46,6 +49,7 @@ class LibraryInitializer : ContentProvider() {
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
         SidebarVisibility.setGame(ctx, null)
+        SettingsBackup.recover(ctx)
         SessionRecovery.recoverIfIdle(ctx)
         observer = object : ContentObserver(Handler(android.os.Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean, uris: Collection<Uri>, flags: Int, userId: Int) {

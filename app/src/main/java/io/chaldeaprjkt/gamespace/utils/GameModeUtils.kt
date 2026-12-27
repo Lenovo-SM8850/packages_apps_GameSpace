@@ -210,29 +210,37 @@ class GameModeUtils @Inject constructor(private val context: Context) {
     }
 
     internal suspend fun updateRuntimeMode(packageName: String, resume: Boolean): Result =
-        GameStateOwner.ordered(context.userId) {
-            if (resume && SessionOptions.packageName(context) == packageName && !SessionOptions.isActive(context)) {
-                Result.OK
-            } else GameStateOwner.awaitWrite { setRuntimeMode(packageName, context.userId, resume) }
-        }
+        GameStateOwner.ordered(context.userId) { applyRuntimeMode(packageName, resume) }
 
     internal suspend fun resetRemovedGame(packageName: String): Result =
+        GameStateOwner.ordered(context.userId) { clearRemovedGame(packageName) }
+
+    /** Follows the game list as it is when the turn of this change comes. */
+    internal suspend fun followGameList(packageName: String): Result =
         GameStateOwner.ordered(context.userId) {
-            GameStateOwner.awaitWrite {
-                val userId = context.userId
-                val service = IGameManagerService.Stub.asInterface(ServiceManager.getService(Context.GAME_SERVICE))
-                    ?: return@awaitWrite Result.UNAVAILABLE
-                val mode = try {
-                    service.getGameMode(packageName, userId)
-                } catch (_: RemoteException) {
-                    return@awaitWrite Result.UNAVAILABLE
-                }
-                // A manually added app can lose game status when its library entry is removed.
-                // Its overrides still need clearing even though suspend would reject its mode.
-                if (mode == GameManager.GAME_MODE_UNSUPPORTED) setInterventionForUser(packageName, null, userId)
-                else setRuntimeMode(packageName, userId, resume = false)
-            }
+            if (ModePreferences.rawMode(context, packageName) != null) applyRuntimeMode(packageName, resume = true)
+            else clearRemovedGame(packageName)
         }
+
+    private suspend fun applyRuntimeMode(packageName: String, resume: Boolean): Result =
+        if (resume && SessionOptions.packageName(context) == packageName && !SessionOptions.isActive(context)) {
+            Result.OK
+        } else GameStateOwner.awaitWrite { setRuntimeMode(packageName, context.userId, resume) }
+
+    private suspend fun clearRemovedGame(packageName: String): Result = GameStateOwner.awaitWrite {
+        val userId = context.userId
+        val service = IGameManagerService.Stub.asInterface(ServiceManager.getService(Context.GAME_SERVICE))
+            ?: return@awaitWrite Result.UNAVAILABLE
+        val mode = try {
+            service.getGameMode(packageName, userId)
+        } catch (_: RemoteException) {
+            return@awaitWrite Result.UNAVAILABLE
+        }
+        // A manually added app can lose game status when its library entry is removed.
+        // Its overrides still need clearing even though suspend would reject its mode.
+        if (mode == GameManager.GAME_MODE_UNSUPPORTED) setInterventionForUser(packageName, null, userId)
+        else setRuntimeMode(packageName, userId, resume = false)
+    }
 
     private fun applyRuntimeLegacy(packageName: String, mode: Int, userId: Int): Boolean {
         require(mode in 0..3)

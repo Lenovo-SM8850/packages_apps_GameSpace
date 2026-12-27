@@ -34,6 +34,7 @@ import androidx.compose.ui.zIndex
 import androidx.preference.PreferenceManager
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.AppSettings
+import io.github.miner7222.gamespace.backup.SettingsBackup
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -63,7 +64,7 @@ data class PerfEntry(val item: PerfItem, val shown: Boolean)
 object PerfOverlayItems {
     /** The most items the overlay shows; the overlay stays within a portrait screen. */
     const val MAX_SHOWN = 5
-    private const val KEY = "perf_overlay_items"
+    const val KEY = "perf_overlay_items"
     private val DEFAULT_SHOWN = setOf(PerfItem.FPS, PerfItem.CPU_CLOCK, PerfItem.GPU_CLOCK,
         PerfItem.BATTERY_TEMP, PerfItem.BATTERY_LEVEL)
     private var state: MutableState<List<PerfEntry>>? = null
@@ -76,6 +77,11 @@ object PerfOverlayItems {
         PreferenceManager.getDefaultSharedPreferences(context).edit()
             .putString(KEY, entries.joinToString(",") { "${it.item.id}:${if (it.shown) 1 else 0}" })
             .apply()
+    }
+
+    /** Reads the saved items again after a backup replaced them. */
+    fun reload(context: Context) {
+        state?.value = read(context)
     }
 
     private fun read(context: Context): List<PerfEntry> {
@@ -197,7 +203,21 @@ fun androidx.compose.foundation.layout.BoxScope.PerfOverlaySheet(onDismiss: () -
     val settings = remember(context) { AppSettings(context) }
     var compact by remember { mutableStateOf(settings.statsOverlayCompact) }
     var touchThrough by remember { mutableStateOf(settings.statsOverlayTouchThrough) }
-    val entries = remember { PerfOverlayItems.entries(context).value.toMutableStateList() }
+    val saved by remember { PerfOverlayItems.entries(context) }
+    val entries = remember { saved.toMutableStateList() }
+    // A restored backup replaces the saved items while this page is open.
+    LaunchedEffect(saved) {
+        if (entries.toList() != saved) {
+            entries.clear()
+            entries.addAll(saved)
+        }
+    }
+    LaunchedEffect(Unit) {
+        SettingsBackup.restored.collect {
+            compact = settings.statsOverlayCompact
+            touchThrough = settings.statsOverlayTouchThrough
+        }
+    }
     val rowHeight = 52.dp
     val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
     var dragged by remember { mutableStateOf<PerfItem?>(null) }

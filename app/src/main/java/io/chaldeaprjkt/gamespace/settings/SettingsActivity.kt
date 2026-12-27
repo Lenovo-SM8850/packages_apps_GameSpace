@@ -43,6 +43,7 @@ import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity
 import dagger.hilt.android.AndroidEntryPoint
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.AppSettings
+import io.github.miner7222.gamespace.backup.BackupController
 import io.github.miner7222.gamespace.library.*
 import kotlin.math.roundToInt
 
@@ -56,6 +57,9 @@ class SettingsActivity : Hilt_SettingsActivity() {
     private var globalCategory by mutableIntStateOf(0)
     private var editQuickApps by mutableStateOf(false)
 
+    // Not in the fragment: a rotated tablet replaces that one while a document is picked.
+    internal val backup = BackupController(this)
+
     fun openGlobalInGameOptions() {
         globalOptionsOpen = true
     }
@@ -63,6 +67,7 @@ class SettingsActivity : Hilt_SettingsActivity() {
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        backup.onCreate(savedInstanceState)
         // The request is consumed once; a recreated activity restores its own state instead.
         val quickApps = savedInstanceState == null && intent.getBooleanExtra(EXTRA_EDIT_QUICK_APPS, false)
         intent.removeExtra(EXTRA_EDIT_QUICK_APPS)
@@ -88,6 +93,7 @@ class SettingsActivity : Hilt_SettingsActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("global_options_open", globalOptionsOpen)
         outState.putInt("global_category", globalCategory)
+        backup.onSaveInstanceState(outState)
         super.onSaveInstanceState(outState)
     }
 

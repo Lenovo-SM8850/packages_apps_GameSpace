@@ -79,6 +79,11 @@
             android:directBootAware="true"
             android:exported="false" />
 
+        <provider
+            android:name="io.github.miner7222.gamespace.backup.DataBackupProvider"
+            android:authorities="io.chaldeaprjkt.gamespace.databackup"
+            android:exported="false" />
+
         <receiver
             android:name="io.github.miner7222.gamespace.library.SidebarStateReceiver"
             android:directBootAware="true"

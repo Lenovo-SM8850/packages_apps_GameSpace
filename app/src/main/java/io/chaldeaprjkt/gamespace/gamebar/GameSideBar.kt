@@ -416,6 +416,7 @@ class GameSidebar(
 
     @SuppressLint("ClickableViewAccessibility")
     fun onCreate() {
+        tileRepository.onSettingsReplaced = { if (barReady) dockAtSavedPosition() }
         tileRepository.onBeforePlatformAction = beforeAction@{ feature ->
             if (!sessionActive) return@beforeAction
             when (feature) {
@@ -1088,16 +1089,20 @@ class GameSidebar(
         safeRight = insets.right
     }
 
+    private fun dockAtSavedPosition() {
+        circleOnLeft = appSettings.x < 0
+        dockedOnLeftState.value = circleOnLeft
+        dockGameBar(appSettings.y)
+        runCatching { wm.updateViewLayout(gameBarView, gameBarLayoutParam) }
+    }
+
     private fun initActions() {
         if (!sessionActive || shouldClose || gamePackage == null) return
         updateGameTaskVisibility()
         barReady = true
         updateGameBarVisibility()
         gameBarView.animate().alpha(1f).setDuration(300).start()
-        circleOnLeft = appSettings.x < 0
-        dockedOnLeftState.value = circleOnLeft
-        dockGameBar(appSettings.y)
-        runCatching { wm.updateViewLayout(gameBarView, gameBarLayoutParam) }
+        dockAtSavedPosition()
         tileRepository.setFpsInfoEnabled(appSettings.showFps)
         updateFpsTracking()
         setGestureLock(appSettings.inGameOptions.current(GameOption.GESTURES) == 1)

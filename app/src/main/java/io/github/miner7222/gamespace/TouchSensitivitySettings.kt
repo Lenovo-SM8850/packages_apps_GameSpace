@@ -18,7 +18,6 @@ object TouchSensitivitySettings {
     const val KEY_PEN_INPUT = "game_pen_input"
     const val OVERRIDES = "gamespace_touch_overrides"
     const val DEFAULTS = "gamespace_touch_defaults"
-    private const val KEY_MIGRATED = "touch_sensitivity_migrated"
 
     const val DEFAULT_HIGH_POLLING = 1
     const val DEFAULT_TAP = 11
@@ -153,6 +152,24 @@ object TouchSensitivitySettings {
         }
         Settings.Secure.putStringForUser(context.contentResolver, DEFAULTS, null, context.userId)
         true
+    }
+
+    /** Puts all saved values in place; a running game keeps following its own. */
+    fun replace(context: Context, defaults: Map<String, Int>, overrides: String?) {
+        synchronized(lock) {
+            val running = SessionOptions.packageName(context)?.takeIf { SessionOptions.isActive(context) }
+            val values = keys.associateWith { coerce(context, it, defaults[it] ?: defaultFor(it)) }
+            val resolver = context.contentResolver
+            check(Settings.Secure.putStringForUser(resolver, OVERRIDES, overrides, context.userId))
+            val game = running?.let { readOverrides(context).optJSONObject(it) }
+            // Kept only while a running game's values cover the defaults.
+            val captured = if (game == null) null else JSONObject(values).toString()
+            check(Settings.Secure.putStringForUser(resolver, DEFAULTS, captured, context.userId))
+            for ((key, value) in values) {
+                val live = if (game?.has(key) == true) coerce(context, key, game.optInt(key)) else value
+                check(Settings.Secure.putIntForUser(resolver, key, live, context.userId))
+            }
+        }
     }
 
     /** Reset this game's touch overrides, restoring the defaults while it is running. */

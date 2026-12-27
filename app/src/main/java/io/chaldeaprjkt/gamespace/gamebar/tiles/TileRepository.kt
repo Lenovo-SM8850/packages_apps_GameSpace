@@ -252,6 +252,8 @@ class TileRepository @Inject constructor(
     private lateinit var defaultTiles: List<TileAction>
     private val platformTiles = mutableListOf<PlatformTile>()
     var onBeforePlatformAction: ((String) -> Unit)? = null
+    /** A backup replaced the saved settings, including the ones only read at the session start. */
+    var onSettingsReplaced: (() -> Unit)? = null
     var onScreenshotComplete: (() -> Unit)? = null
     var onScreenOff: (() -> Unit)? = null
     var onTouchGuard: (() -> Unit)? = null
@@ -534,6 +536,19 @@ class TileRepository @Inject constructor(
         mutableStartupCleanup.value = null
     }
 
+    /** Reads everything kept here again; otherwise the next refresh would save the old order. */
+    fun reloadSettings() {
+        miniTileState.value = appSettings.miniTiles
+        isBrightnessVisible.value = appSettings.brightnessEnabled
+        isFpsGraphVisible.value = appSettings.fpsGraphEnabled
+        isFpsInfoVisible.value = appSettings.showFps
+        if (!listening || !::defaultTiles.isInitialized) return
+        preferredTileOrder.clear()
+        preferredTileOrder.addAll(loadTileOrder())
+        refreshPlatformStates()
+        onSettingsReplaced?.invoke()
+    }
+
     fun refreshPlatformStates() {
         if (!listening || !::defaultTiles.isInitialized) return
         aspectRatioTile.refresh()
@@ -640,6 +655,7 @@ class TileRepository @Inject constructor(
         optionsObservation?.close()
         optionsObservation = null
         onBeforePlatformAction = null
+        onSettingsReplaced = null
         onScreenshotComplete = null
     }
 
@@ -691,7 +707,7 @@ class TileRepository @Inject constructor(
 
     companion object {
         const val MAX_MINI_TILES = 4
-        private const val TILE_ORDER_VERSION = 3
+        const val TILE_ORDER_VERSION = 3
         private const val RINGER_NO_CHANGE = 3
         private val DEFAULT_MAIN_ORDER = listOf(
             Feature.SCREENSHOT, Feature.SCREEN_RECORD,

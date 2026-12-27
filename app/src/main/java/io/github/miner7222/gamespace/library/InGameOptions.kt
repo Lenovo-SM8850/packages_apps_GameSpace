@@ -252,11 +252,7 @@ class InGameOptions(private val context: Context) {
 
     companion object {
         const val OVERRIDES = "gamespace_in_game_overrides"
-        private const val SPLIT_RATIO_MIGRATED = "gamespace_split_keep_ratio_migrated"
         const val BYPASS_DEFAULT = "gamespace_bypass_charge_default"
-        private const val LEGACY_BYPASS = "bypass_charge_games"
-        private const val LEGACY_THREE_FINGER = "gamespace_tfgesture_disabled"
-        private const val GESTURE_LOCK_MIGRATED = "gamespace_gesture_lock_migrated"
         private val lock = Any()
     }
 }

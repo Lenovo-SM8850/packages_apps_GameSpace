@@ -69,6 +69,21 @@
     <string name="danmaku_notification_mode_title">Danmaku notification mode</string>
     <string name="danmaku_notification_mode_summary">Show notification as danmaku aka bullet comments while game is active</string>
 
+    <!-- Backup -->
+    <string name="settings_backup_category">Backup</string>
+    <string name="settings_backup_title">Back up settings</string>
+    <string name="settings_backup_summary">Game Tuner presets are backed up in Game Tuner</string>
+    <string name="settings_backup_done">Settings backed up</string>
+    <string name="settings_backup_failed">Couldn\'t back up settings</string>
+    <string name="settings_restore_title">Restore settings</string>
+    <string name="settings_restore_confirm_title">Restore settings?</string>
+    <string name="settings_restore_confirm_body">All settings and the game library are replaced.</string>
+    <string name="settings_restore_action">Restore</string>
+    <string name="settings_restore_done">Settings restored</string>
+    <string name="settings_restore_failed">Couldn\'t restore settings</string>
+    <string name="settings_restore_damaged">This isn\'t a usable Game Space backup</string>
+    <string name="settings_restore_newer">This backup is from a newer version</string>
+
     <!-- Bypass charging -->
     <string name="bypass_charge_enabled_title">Bypass charging</string>
     <string name="bypass_charge_enabled_summary">Enable bypass charging while playing games</string>

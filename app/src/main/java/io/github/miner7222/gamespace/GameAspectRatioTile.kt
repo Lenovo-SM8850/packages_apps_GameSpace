@@ -232,16 +232,16 @@ class GameAspectRatioTile @Inject constructor(
     companion object {
         private const val TAG = "GameAspectRatioTile"
         // Framework-owned per-user window geometry, independent of PackageManager overrides.
-        private const val SETTING = "game_window_ratios"
+        const val SETTING = "game_window_ratios"
         // Picker id of the full screen mode, which is stored as no entry.
         private const val FULLSCREEN_ID = ""
-        private const val LAST_KEY = "game_aspect_ratio_last"
+        const val LAST_KEY = "game_aspect_ratio_last"
         const val CENTER_PREFIX = "1:"
         const val BOTTOM_PREFIX = "2:"
         const val DEEP_VIEW = "1:1.2"
         private val PICKER_MODES = listOf(null, "1:1.8", "1:2.1", "1:2.4", "1:2.8", "1:3.5",
             DEEP_VIEW)
-        private val MODES = listOf(null, "1:1.8", "2:1.8", "1:2.1", "2:2.1", "1:2.4", "2:2.4",
+        val MODES = listOf(null, "1:1.8", "2:1.8", "1:2.1", "2:2.1", "1:2.4", "2:2.4",
             "1:2.8", "2:2.8", "1:3.5", "2:3.5", "1:1.2")
     }
 }
