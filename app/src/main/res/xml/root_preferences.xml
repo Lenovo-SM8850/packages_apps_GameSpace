@@ -55,6 +55,12 @@
         android:title="@string/global_in_game_options_title"
         android:persistent="false" />
 
+    <Preference
+        android:key="game_tuner"
+        android:title="@string/game_performance"
+        android:persistent="false"
+        app:isPreferenceVisible="false" />
+
     <PreferenceCategory
         android:key="backup_preferences"
         android:title="@string/settings_backup_category">

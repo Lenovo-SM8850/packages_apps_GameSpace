@@ -32,6 +32,7 @@ import io.chaldeaprjkt.gamespace.R
 import io.github.miner7222.gamespace.backup.SettingsBackup
 import io.github.miner7222.gamespace.library.HideGamesPreference
 import io.github.miner7222.gamespace.library.LibraryActivity
+import io.github.miner7222.gamespace.library.resolveTuning
 import io.chaldeaprjkt.gamespace.utils.di.ServiceViewEntryPoint
 import io.chaldeaprjkt.gamespace.utils.entryPointOf
 import kotlinx.coroutines.launch
@@ -51,8 +52,8 @@ class SettingsFragment : Hilt_SettingsFragment() {
         setPreferencesFromResource(R.xml.root_preferences, rootKey)
         arguments?.getString("section")?.let { section ->
             val keep = if (section == "main")
-                setOf("library_preferences", "global_in_game_options", "backup_preferences")
-                else setOf(section, "backup_preferences")
+                setOf("library_preferences", "global_in_game_options", "game_tuner", "backup_preferences")
+                else setOf(section, "game_tuner", "backup_preferences")
             for (index in preferenceScreen.preferenceCount - 1 downTo 0) {
                 val preference = preferenceScreen.getPreference(index)
                 if (preference.key !in keep) preferenceScreen.removePreference(preference)
@@ -122,6 +123,10 @@ class SettingsFragment : Hilt_SettingsFragment() {
                 true
             }
         }
+        findPreference<Preference>("game_tuner")?.setOnPreferenceClickListener {
+            resolveTuning(requireContext())?.let(::startActivity)
+            true
+        }
         findPreference<Preference>("settings_backup")?.setOnPreferenceClickListener {
             (activity as? SettingsActivity)?.backup?.save()
             true
@@ -146,6 +151,7 @@ class SettingsFragment : Hilt_SettingsFragment() {
         findPreference<SwitchPreferenceCompat>("gamespace_auto_game_detect")?.isChecked =
             systemSettings.autoGameDetect
         findPreference<HideGamesPreference>("gamespace_hide_games")?.refresh()
+        findPreference<Preference>("game_tuner")?.isVisible = resolveTuning(requireContext()) != null
         val count = systemSettings.userGames.size
         findPreference<Preference>("library_open")?.summary = resources.getQuantityString(
             R.plurals.library_game_count, count, count)
