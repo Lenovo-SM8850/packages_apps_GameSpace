@@ -286,6 +286,8 @@
     <string name="dashboard_min">Min</string>
     <string name="dashboard_average">Avg</string>
     <string name="dashboard_max">Max</string>
+    <string name="graph_seconds_ago">%1$d s ago</string>
+    <string name="graph_now">Now</string>
     <string name="dashboard_recording">Recording</string>
     <string name="dashboard_stop_recording">Stop recording</string>
     <string name="gamebar_open_controls">Open game controls</string>

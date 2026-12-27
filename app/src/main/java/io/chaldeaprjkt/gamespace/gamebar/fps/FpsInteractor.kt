@@ -28,26 +28,30 @@ import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** A frame rate and the uptime in milliseconds it was reported at. */
+data class FpsSample(val time: Long, val fps: Float)
+
 @Singleton
 class FpsInteractor @Inject constructor(context: Context) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private val _fpsHistory = MutableStateFlow<List<Float>>(emptyList())
-    val fpsHistory: StateFlow<List<Float>> get() = _fpsHistory
-    private val _dynamicMaxFps = MutableStateFlow(60f)
-    val dynamicMaxFps: StateFlow<Float> get() = _dynamicMaxFps
+    private val _fpsHistory = MutableStateFlow<List<FpsSample>>(emptyList())
+    val fpsHistory: StateFlow<List<FpsSample>> get() = _fpsHistory
     val maxRefreshRate: Float get() = wm.defaultDisplay?.mode?.refreshRate ?: 60f
-    private val _idle = MutableStateFlow(false)
-    /** True while the game draws nothing: a report under [IDLE_FPS] or none for [IDLE_TIMEOUT_MS]. */
-    val idle: StateFlow<Boolean> get() = _idle
+    private val _currentFps = MutableStateFlow<Float?>(null)
+    /**
+     * The latest report, or null without a reading and while the game draws nothing: a report
+     * under [IDLE_FPS] or none for [IDLE_TIMEOUT_MS].
+     */
+    val currentFps: StateFlow<Float?> get() = _currentFps
 
     var onFpsChanged: ((Float) -> Unit)? = null
     // SurfaceFlinger stops reporting once nothing is drawn
     private val idleRunnable = Runnable {
-        _idle.value = true
+        _currentFps.value = null
         onFpsChanged?.invoke(0f)
     }
-    private val buffer = ArrayDeque<Float>(100)
+    private val buffer = ArrayDeque<FpsSample>(100)
     private var callback: TaskFpsCallback? = null
     private var taskId = -1
     private var generation = 0
@@ -61,7 +65,7 @@ class FpsInteractor @Inject constructor(context: Context) {
         taskId = gameTaskId
         buffer.clear()
         _fpsHistory.value = emptyList()
-        _dynamicMaxFps.value = 60f
+        _currentFps.value = null
         lastSample = 0L
         // A new task has no reading yet; drop the previous task's number
         onFpsChanged?.invoke(0f)
@@ -70,20 +74,18 @@ class FpsInteractor @Inject constructor(context: Context) {
             override fun onFpsReported(fps: Float) {
                 handler.post {
                     if (epoch != generation || taskId != gameTaskId || !fps.isFinite()) return@post
-                    _idle.value = fps < IDLE_FPS
+                    _currentFps.value = fps.takeIf { it >= IDLE_FPS }
                     handler.removeCallbacks(idleRunnable)
                     handler.postDelayed(idleRunnable, IDLE_TIMEOUT_MS)
                     onFpsChanged?.invoke(fps)
                     val now = SystemClock.uptimeMillis()
                     if (now - lastSample < 1000) return@post
                     lastSample = now
-                    val smoothed = (buffer.lastOrNull() ?: fps) * 0.75f + fps * 0.25f
                     if (buffer.size == 100) buffer.removeFirst()
-                    buffer.addLast(smoothed)
+                    buffer.addLast(FpsSample(now, fps))
                     _fpsHistory.value = buffer.toList()
-                    _dynamicMaxFps.value = buffer.maxOrNull()?.coerceAtLeast(15f) ?: 60f
                     if (SystemProperties.get("vendor.gpp.log.msg") == "0x21") {
-                        Log.d("GameSpaceFps", "task=$gameTaskId output=$fps graph=$smoothed")
+                        Log.d("GameSpaceFps", "task=$gameTaskId output=$fps")
                     }
                 }
             }
@@ -101,7 +103,7 @@ class FpsInteractor @Inject constructor(context: Context) {
     fun dispose() {
         generation++
         handler.removeCallbacks(idleRunnable)
-        _idle.value = false
+        _currentFps.value = null
         callback?.let { runCatching { wm.unregisterTaskFpsCallback(it) } }
         callback = null
         taskId = -1
@@ -110,5 +112,8 @@ class FpsInteractor @Inject constructor(context: Context) {
     companion object {
         const val IDLE_FPS = 0.5f
         private const val IDLE_TIMEOUT_MS = 1500L
+
+        /** The whole number every readout shows for [fps]; a half goes to the even neighbour. */
+        fun roundFps(fps: Float): Int = Math.rint(fps.toDouble()).toInt()
     }
 }

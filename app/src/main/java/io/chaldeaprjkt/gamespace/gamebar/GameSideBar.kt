@@ -79,7 +79,6 @@ import io.chaldeaprjkt.gamespace.gamebar.fps.*
 import io.chaldeaprjkt.gamespace.gamebar.mapper.MapperController
 import io.chaldeaprjkt.gamespace.gamebar.tiles.*
 import io.chaldeaprjkt.gamespace.utils.*
-import java.math.RoundingMode
 import java.text.DecimalFormat
 
 class GameSidebar(
@@ -391,9 +390,8 @@ class GameSidebar(
         if (sessionActive && !shouldClose && ::gameBarView.isInitialized &&
             gameBarView.isAttachedToWindow) {
             // An idle game shows the same dash as no reading yet
-            fpsTextState.value = if (fps < FpsInteractor.IDLE_FPS) "" else DecimalFormat("#").apply {
-                roundingMode = RoundingMode.HALF_EVEN
-            }.format(fps)
+            fpsTextState.value = if (fps < FpsInteractor.IDLE_FPS) ""
+                else DecimalFormat("#").format(FpsInteractor.roundFps(fps).toLong())
         }
     }
 

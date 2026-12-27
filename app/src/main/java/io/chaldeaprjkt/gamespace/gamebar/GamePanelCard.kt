@@ -91,6 +91,7 @@ import io.chaldeaprjkt.gamespace.utils.GameStateOwner
 import io.github.miner7222.gamespace.FitLabel
 import io.github.miner7222.gamespace.GameAspectRatioTile
 import io.github.miner7222.gamespace.gamebar.DashboardDetailSheet
+import io.github.miner7222.gamespace.gamebar.FpsGraphScale
 import io.github.miner7222.gamespace.gamebar.MediaVolumeController
 import io.github.miner7222.gamespace.gamebar.RecordingPhase
 import io.github.miner7222.gamespace.gamebar.RecordingState
@@ -405,9 +406,8 @@ private fun DashboardHeader(packageName: String, fps: FpsInteractor, expanded: B
         val info = context.packageManager.getApplicationInfo(packageName, 0)
         info.loadLabel(context.packageManager).toString() to info.loadIcon(context.packageManager)
     }.getOrElse { packageName to null } }
-    val history by fps.fpsHistory.collectAsState()
-    val idle by fps.idle.collectAsState()
-    val current = if (idle) null else history.lastOrNull()?.roundToInt()
+    val reading by fps.currentFps.collectAsState()
+    val current = reading?.let { FpsInteractor.roundFps(it) }
     val battery = rememberBatteryInfo()
     val severe = rememberThermalSevere()
     val time = rememberCurrentTime()
@@ -424,7 +424,8 @@ private fun DashboardHeader(packageName: String, fps: FpsInteractor, expanded: B
                     .background(if (expanded) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()))
                     .clickable(onClick = onGraph).padding(horizontal = 8.dp).semantics {
-                        contentDescription = context.getString(R.string.dashboard_fps_graph, current ?: 0)
+                        contentDescription = current?.let { context.getString(R.string.dashboard_fps_graph, it) }
+                            ?: context.getString(R.string.fps_graph)
                         stateDescription = context.getString(if (expanded) R.string.dashboard_expanded else R.string.dashboard_collapsed)
                     }, contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -801,13 +802,17 @@ private fun DetailChoiceRow(label: String, choices: List<TileOption>, onSelect: 
 @Composable
 fun FpsGraph(modifier: Modifier = Modifier, interactor: FpsInteractor) {
     val history by interactor.fpsHistory.collectAsState()
-    val maximum by interactor.dynamicMaxFps.collectAsState()
+    val peak = history.maxOfOrNull { it.fps }
+    // Rounded like the maximum shown, so a reading of 60.2 keeps the axis at 60.
+    val top = FpsGraphScale.top(peak?.let { FpsInteractor.roundFps(it).toFloat() })
     val color = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()),
         RoundedCornerShape(20.dp)).padding(12.dp)) {
-        val stats = listOf(R.string.dashboard_min to (history.minOrNull()?.roundToInt()?.toString() ?: "–"),
-            R.string.dashboard_average to (if (history.isEmpty()) "–" else history.average().roundToInt().toString()),
-            R.string.dashboard_max to (history.maxOrNull()?.roundToInt()?.toString() ?: "–"))
+        val stats = listOf(R.string.dashboard_min to (history.minOfOrNull { it.fps }?.let { FpsInteractor.roundFps(it).toString() } ?: "–"),
+            R.string.dashboard_average to (if (history.isEmpty()) "–" else FpsInteractor.roundFps(history.map { it.fps }.average().toFloat()).toString()),
+            R.string.dashboard_max to (peak?.let { FpsInteractor.roundFps(it).toString() } ?: "–"))
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             stats.forEach { (label, value) ->
                 Column {
@@ -818,22 +823,52 @@ fun FpsGraph(modifier: Modifier = Modifier, interactor: FpsInteractor) {
                 }
             }
         }
-        Canvas(Modifier.fillMaxWidth().height(52.dp).padding(top = 6.dp)) {
-            if (history.size > 1) {
-                val path = Path()
-                history.forEachIndexed { i, value ->
-                    val x = i.toFloat() / (history.size - 1) * size.width
-                    val y = size.height * (1f - (value / maximum.coerceAtLeast(1f)).coerceIn(0f, 1f))
-                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        val span = if (history.size > 1) history.last().time - history.first().time else 0L
+        val tickHeight = with(LocalDensity.current) { 14.sp.toDp() }
+        // Time runs from left to right in every language.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp).height(maxOf(46.dp + tickHeight, tickHeight * 3))) {
+                Column(Modifier.width(30.dp).fillMaxHeight().clearAndSetSemantics { },
+                    verticalArrangement = Arrangement.SpaceBetween) {
+                    FpsGraphScale.ticks(top).forEach { tick ->
+                        Box(Modifier.fillMaxWidth().height(tickHeight), contentAlignment = Alignment.CenterEnd) {
+                            Text(tick.toString(), fontSize = 10.sp, lineHeight = 14.sp, color = labelColor,
+                                maxLines = 1, softWrap = false,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"))
+                        }
+                    }
                 }
-                val fill = Path().apply {
-                    addPath(path)
-                    lineTo(size.width, size.height)
-                    lineTo(0f, size.height)
-                    close()
+                // Half a label above and below keeps each line level with its number.
+                Canvas(Modifier.weight(1f).fillMaxHeight()
+                    .padding(start = 4.dp, top = tickHeight / 2, bottom = tickHeight / 2)) {
+                    fun level(fps: Float) = size.height * (1f - (fps / top).coerceIn(0f, 1f))
+                    FpsGraphScale.ticks(top).forEach { tick ->
+                        val y = level(tick.toFloat())
+                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                    }
+                    if (span > 0) {
+                        val path = Path()
+                        history.forEachIndexed { i, sample ->
+                            val x = (sample.time - history.first().time).toFloat() / span * size.width
+                            val y = level(sample.fps)
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        val fill = Path().apply {
+                            addPath(path)
+                            lineTo(size.width, size.height)
+                            lineTo(0f, size.height)
+                            close()
+                        }
+                        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.34f), Color.Transparent)))
+                        drawPath(path, color, style = Stroke(2.5.dp.toPx()))
+                    }
                 }
-                drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.34f), Color.Transparent)))
-                drawPath(path, color, style = Stroke(2.5.dp.toPx()))
+            }
+            if (span > 0) Row(Modifier.fillMaxWidth().padding(start = 34.dp),
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.graph_seconds_ago, (span / 1000f).roundToInt()),
+                    fontSize = 11.sp, lineHeight = 14.sp, color = labelColor)
+                Text(stringResource(R.string.graph_now), fontSize = 11.sp, lineHeight = 14.sp, color = labelColor)
             }
         }
     }
