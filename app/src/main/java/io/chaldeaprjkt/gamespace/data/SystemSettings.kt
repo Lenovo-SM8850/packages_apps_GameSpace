@@ -40,16 +40,6 @@ class SystemSettings @Inject constructor(
     private val wakelock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.FULL_WAKE_LOCK, "GameSpace")
 
-    var headsup
-        get() = Settings.Global.getInt(
-            resolver, Settings.Global.HEADS_UP_NOTIFICATIONS_ENABLED, 1) == 1
-        set(it) {
-            Settings.Global.putInt(
-                resolver, Settings.Global.HEADS_UP_NOTIFICATIONS_ENABLED,
-                it.toInt()
-            )
-        }
-
     var disableWindowBlurs: Int?
         get() = Settings.Global.getString(resolver, Settings.Global.DISABLE_WINDOW_BLURS)?.toIntOrNull()
         set(value) {

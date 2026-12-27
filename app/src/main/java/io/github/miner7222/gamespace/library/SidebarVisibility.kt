@@ -13,6 +13,8 @@ import io.github.miner7222.gamespace.backup.SettingsBackup
 object SidebarVisibility {
     const val PACKAGE = "com.libremobileos.sidebar"
     const val HIDDEN = "gamespace_sidebar_hidden"
+    /** Must match PeekGameSessionSuppressor in SystemUI. */
+    private const val HEADS_UP_SUPPRESSED = "gamespace_heads_up_suppressed"
     private var activePackage: String? = null
 
     fun isAvailable(context: Context): Boolean = try {
@@ -28,12 +30,16 @@ object SidebarVisibility {
     fun refresh(context: Context) {
         if (activePackage == null) {
             publish(context, HIDDEN, false)
+            setHeadsUpSuppressed(context, false)
             return
         }
         val options = InGameOptions(context)
         publish(context, HIDDEN, activePackage != null && isAvailable(context) &&
             options.current(GameOption.SIDEBAR) == 1)
     }
+
+    fun setHeadsUpSuppressed(context: Context, suppressed: Boolean) =
+        publish(context, HEADS_UP_SUPPRESSED, suppressed)
 
     private fun publish(context: Context, key: String, enabled: Boolean) {
         val requested = if (enabled) 1 else 0

@@ -33,6 +33,7 @@ import android.util.Log
 import com.google.gson.Gson
 import io.github.miner7222.gamespace.library.SessionOptions
 import io.github.miner7222.gamespace.library.GameOption
+import io.github.miner7222.gamespace.library.SidebarVisibility
 import io.github.miner7222.gamespace.TouchSensitivitySettings
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
 import io.chaldeaprjkt.gamespace.utils.GameStateOwner
@@ -63,7 +64,7 @@ class GameSession @Inject constructor(
     fun setGameWindowed(windowed: Boolean) {
         if (gameWindowed == windowed) return
         gameWindowed = windowed
-        liveState?.takeUnless { it.suspended }?.let { applyHeadsup(it) }
+        if (liveState?.suspended == false) applyHeadsup()
     }
 
     // Window blurs stay on until the game has held the fullscreen foreground for a while.
@@ -149,21 +150,8 @@ class GameSession @Inject constructor(
         releasedModeForPendingBlur = false
     }
 
-    private fun applyHeadsup(orig: SessionState) {
-        val headsup = appSettings.inGameOptions.current(GameOption.DANMAKU) == 1 && !gameWindowed
-        if (headsup != orig.ownsHeadsup) {
-            if (headsup) {
-                orig.headsup = systemSettings.headsup
-                orig.ownsHeadsup = true
-                persistRecovery(orig)
-                systemSettings.headsup = false
-            } else {
-                orig.headsup?.let { systemSettings.headsup = it }
-                orig.ownsHeadsup = false
-                persistRecovery(orig)
-            }
-        }
-    }
+    private fun applyHeadsup() = SidebarVisibility.setHeadsUpSuppressed(context,
+        appSettings.inGameOptions.current(GameOption.DANMAKU) == 1 && !gameWindowed)
 
     private fun captureBrightness(orig: SessionState) {
         if (orig.ownsBrightness) return
@@ -245,7 +233,7 @@ class GameSession @Inject constructor(
             orig.ownsBrightness = false
             persistRecovery(orig)
         }
-        applyHeadsup(orig)
+        applyHeadsup()
         val ringer = options.current(GameOption.RINGER)
         if (ringer != orig.appliedRingerMode) {
             if (ringer != 3) {
@@ -429,11 +417,7 @@ class GameSession @Inject constructor(
             orig.ownsBrightness = false
             persistRecovery(orig)
         }
-        if (orig.ownsHeadsup) {
-            orig.headsup?.let { systemSettings.headsup = it }
-            orig.ownsHeadsup = false
-            persistRecovery(orig)
-        }
+        SidebarVisibility.setHeadsUpSuppressed(context, false)
         if (orig.ownsRingerMode) {
             audioManager.ringerModeInternal = orig.ringerMode
             orig.ownsRingerMode = false
