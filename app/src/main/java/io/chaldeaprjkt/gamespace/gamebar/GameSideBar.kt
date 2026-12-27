@@ -129,12 +129,16 @@ class GameSidebar(
     private var barReady = false
     private var screenshotInProgress = false
     private var mapperEditing = false
+    // The touch lock covers the game; nothing of the sidebar may open or show above it.
+    private var touchGuardLocked = false
     private var gameTaskHidden = false
     private var gameVisible = false
     // Set by the auto-hide timer; only an edge swipe, the panel or a new session ends it.
     private var handleHidden = false
     private var gamePackage: String? = null
-    private var gameTaskId = ActivityTaskManager.INVALID_TASK_ID
+    /** The task that [gameTaskFullscreen] describes. */
+    var gameTaskId = ActivityTaskManager.INVALID_TASK_ID
+        private set
     // The task the framework named for this session; other tasks of the game are not used.
     var sessionTaskId = ActivityTaskManager.INVALID_TASK_ID
         private set
@@ -323,7 +327,13 @@ class GameSidebar(
     }
 
     private fun canShowHandle() = sessionActive && gameVisible && barReady && !shouldClose && !gameTaskHidden &&
-        !panelShowing && !screenshotInProgress && !mapperEditing
+        !panelShowing && !screenshotInProgress && !mapperEditing && !touchGuardLocked
+
+    fun setTouchGuardLocked(locked: Boolean) {
+        if (touchGuardLocked == locked) return
+        touchGuardLocked = locked
+        updateGameBarVisibility()
+    }
 
     private fun notifyUiBlocking() {
         onUiBlockingChanged?.invoke(panelShowing || pillExpanded || mapperEditing)
@@ -343,7 +353,8 @@ class GameSidebar(
 
     /** The monitor exists only while the handle is hidden in a live, visible game. */
     private fun syncEdgeSwipeMonitor(): Boolean {
-        val wanted = handleHidden && sessionActive && gameVisible && !gameTaskHidden && !shouldClose
+        val wanted = handleHidden && sessionActive && gameVisible && !gameTaskHidden && !shouldClose &&
+            !touchGuardLocked
         if (!wanted) {
             edgeSwipeMonitor.stop()
             return true
@@ -381,14 +392,15 @@ class GameSidebar(
 
     private fun updateStatsOverlayVisibility() {
         statsOverlay.setVisible(showFpsState.value && sessionActive && gameVisible && gameTaskFullscreenVisible && barReady &&
-            !shouldClose && !gameTaskHidden && !screenshotInProgress && !mapperEditing && !panelShowing)
+            !shouldClose && !gameTaskHidden && !screenshotInProgress && !mapperEditing && !panelShowing &&
+            !touchGuardLocked)
         updateCrosshairVisibility()
     }
 
     // The crosshair stays up with the panel open; the screenshot and the mapper editor hide it.
     private fun updateCrosshairVisibility() {
         val allowed = sessionActive && gameVisible && gameTaskFullscreen && !shouldClose &&
-            !gameTaskHidden && !screenshotInProgress && !mapperEditing
+            !gameTaskHidden && !screenshotInProgress && !mapperEditing && !touchGuardLocked
         val wanted = appSettings.isCrosshairEnabled(gamePackage) || appSettings.crosshairEditing
         crosshair.update(allowed && wanted)
     }
@@ -718,9 +730,23 @@ class GameSidebar(
 
     fun openDashboard() { showPanel() }
 
+    /**
+     * Closes the dashboard and the mini bar, then runs [onClosed]. Unlike [onUiBlockingChanged] it
+     * comes after the window is gone, and not at all when the window could not be removed.
+     */
+    fun closeForTouchGuard(onClosed: () -> Unit) {
+        val panel = panelView
+        forceRemovePanel()
+        setPillExpanded(false)
+        handler.post {
+            if (panel?.isAttachedToWindow != true && !panelShowing && !pillExpanded) onClosed()
+        }
+    }
+
     private fun showPanel(initialGraphExpanded: Boolean = false) {
         updateGameTaskVisibility()
-        if (!sessionActive || !gameVisible || shouldClose || gameTaskHidden || panelShowing || screenshotInProgress) return
+        if (!sessionActive || !gameVisible || shouldClose || gameTaskHidden || panelShowing || screenshotInProgress ||
+            touchGuardLocked) return
         panelShowing = true
         clearHandleHidden()
         pillSnapState.value = true
@@ -955,7 +981,7 @@ class GameSidebar(
     }
 
     private fun activateShortcut(tile: TileAction) {
-        if (!sessionActive || shouldClose) return
+        if (!sessionActive || shouldClose || touchGuardLocked) return
         // A click from a screen reader sends no touch that would restart the timer.
         scheduleMiniCollapse()
         shortcutTileId = tile.id
@@ -974,7 +1000,8 @@ class GameSidebar(
     }
 
     private fun setPillExpanded(expanded: Boolean) {
-        if (expanded && (!sessionActive || !gameVisible || !barReady || shouldClose || panelShowing || gameTaskHidden)) return
+        if (expanded && (!sessionActive || !gameVisible || !barReady || shouldClose || panelShowing || gameTaskHidden ||
+            touchGuardLocked)) return
         // Shortcuts show their state at once, like the tiles of an opening dashboard.
         if (expanded && tileRepository.miniTileIds.isNotEmpty()) tileRepository.refreshPlatformStates()
         if (expanded && miniDashboardOnly(showFpsState.value,

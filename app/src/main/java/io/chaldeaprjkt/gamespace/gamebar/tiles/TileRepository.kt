@@ -254,6 +254,7 @@ class TileRepository @Inject constructor(
     var onBeforePlatformAction: ((String) -> Unit)? = null
     var onScreenshotComplete: (() -> Unit)? = null
     var onScreenOff: (() -> Unit)? = null
+    var onTouchGuard: (() -> Unit)? = null
     private class ScreenshotCapture(val restoreOverlays: (() -> Unit)?)
 
     private var screenshotSessionVisible = false
@@ -268,6 +269,7 @@ class TileRepository @Inject constructor(
     private val mutableWifiLowLatencyActive = MutableStateFlow(false)
     val wifiLowLatencyActive = mutableWifiLowLatencyActive.asStateFlow()
     val recordingState = recording.state
+    val isRecordingStateKnown: Boolean get() = recording.isKnown
 
     fun setWifiLowLatencyActive(active: Boolean) { mutableWifiLowLatencyActive.value = active }
 
@@ -1053,6 +1055,16 @@ class TileRepository @Inject constructor(
                 description = context.getString(R.string.tile_screen_off_description),
                 readResult = { latestResults["screen_off"] },
                 action = { onScreenOff?.invoke() },
+            )
+        )
+
+        add(
+            FixedActionTile(
+                id = "touch_guard",
+                category = TileCategory.GAME_TOOLS,
+                label = context.getString(R.string.tile_touch_guard),
+                icon = R.drawable.ic_touch_lock,
+                action = { onTouchGuard?.invoke() },
             )
         )
 

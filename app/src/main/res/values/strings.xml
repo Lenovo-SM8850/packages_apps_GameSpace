@@ -233,6 +233,26 @@
     <string name="touch_sensitivity_edge_small">Small</string>
     <string name="touch_sensitivity_edge_medium">Medium</string>
     <string name="touch_sensitivity_edge_large">Large</string>
+    <!-- Touch lock: after some time without touch, taps no longer reach the game until it is unlocked. -->
+    <string name="touch_guard_title">Lock touch when idle</string>
+    <string name="touch_guard_off">Off</string>
+    <string name="touch_guard_1m">1 min</string>
+    <string name="touch_guard_3m">3 min</string>
+    <string name="touch_guard_5m">5 min</string>
+    <string name="touch_guard_10m">10 min</string>
+    <!-- Below the option; the placeholder is the screen timeout, such as "30 seconds". -->
+    <string name="touch_guard_timeout_note">The screen turns off after %1$s, before touch locks.</string>
+    <!-- Button; "Stay awake" is the setting stay_awake_title. -->
+    <string name="touch_guard_stay_awake">Turn on Stay awake for all games</string>
+    <!-- Countdown over the game; the placeholder is a number of seconds. -->
+    <string name="touch_guard_warning">Touch locks in %1$d s</string>
+    <!-- Name of the lock control for screen readers. -->
+    <string name="touch_guard_unlock">Unlock touch</string>
+    <string name="touch_guard_unlock_hint">Slide or hold to unlock</string>
+    <!-- Short message after the tile "Lock touch", for example during a call or a recording. -->
+    <string name="touch_guard_blocked">Can\'t lock touch right now</string>
+    <!-- Tile that locks touch at once. -->
+    <string name="tile_touch_guard">Lock touch</string>
     <string name="tile_ringer">Ringer</string>
     <string name="tile_ringer_sound">Sound</string>
     <string name="tile_ringer_vibrate">Vibrate</string>

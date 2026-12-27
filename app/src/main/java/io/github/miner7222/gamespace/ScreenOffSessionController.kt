@@ -39,6 +39,7 @@ class ScreenOffSessionController(private val context: Context) {
     private var pending = false
     private var blanked = false
     private var listening = false
+    val isPendingOrBlanked: Boolean get() = pending || blanked
 
     private val taskListener = object : TaskStackListener() {
         override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo) {

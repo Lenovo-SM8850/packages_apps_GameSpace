@@ -18,6 +18,8 @@ import androidx.preference.PreferenceManager
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.AppSettings
 import io.github.miner7222.gamespace.GameSplitAspectRatio
+import io.github.miner7222.gamespace.TouchGuardPolicy
+import io.github.miner7222.gamespace.UserActivityReader
 import org.json.JSONObject
 
 /** [globalOnly] groups have no per-game values and appear only in the global options. */
@@ -28,7 +30,7 @@ enum class GameOptionGroup(val title: Int, val options: List<GameOption>, val gl
         GameOption.CALL_OVERLAY, GameOption.CALLS, GameOption.CALL_DELAY, GameOption.RINGER)),
     HARDWARE(R.string.options_hardware, listOf(GameOption.HAPTICS, GameOption.BYPASS, GameOption.MEMORY, GameOption.WIFI_LOW_LATENCY)),
     // Touch rows edit per-game overrides and global defaults instead of a single value.
-    TOUCH(R.string.options_touch, listOf(GameOption.GESTURES));
+    TOUCH(R.string.options_touch, listOf(GameOption.GESTURES, GameOption.TOUCH_GUARD));
 }
 
 enum class GameOption(val key: String, val title: Int, val summary: Int, val default: Int,
@@ -50,6 +52,8 @@ enum class GameOption(val key: String, val title: Int, val summary: Int, val def
         R.array.ringer_mode_entries, R.array.ringer_mode_values, globalOnly = true),
     GESTURES("gamespace_lock_gesture", R.string.tile_gesture_lock,
         R.string.library_gesture_lock_summary, 0),
+    TOUCH_GUARD("gamespace_touch_guard_minutes", R.string.touch_guard_title, 0, 0,
+        R.array.touch_guard_entries, R.array.touch_guard_values),
     SIDEBAR("gamespace_hide_sidebar", R.string.library_hide_sidebar_title, 0, 1),
     BYPASS("bypass_charge_enabled", R.string.bypass_charge_enabled_title,
         R.string.library_bypass_summary, 0),
@@ -66,6 +70,7 @@ enum class GameOption(val key: String, val title: Int, val summary: Int, val def
         CALLS -> value in 0..2
         CALL_DELAY -> value == 0 || value == 3 || value == 5 || value == 10
         RINGER -> value in 0..3
+        TOUCH_GUARD -> value in TouchGuardPolicy.MINUTES
         else -> value in 0..1
     }
 
@@ -197,6 +202,7 @@ class InGameOptions(private val context: Context) {
             GameOption.WIFI_LOW_LATENCY -> wifiLowLatencySupported()
             GameOption.HAPTICS -> context.getSystemService(Vibrator::class.java)?.hasVibrator() == true
             GameOption.SIDEBAR -> SidebarVisibility.isAvailable(context)
+            GameOption.TOUCH_GUARD -> UserActivityReader.supported
             GameOption.BYPASS -> SystemProperties.getBoolean("persist.sys.battery_bypass_supported", false)
             else -> true
         }

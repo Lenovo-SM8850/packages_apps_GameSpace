@@ -51,7 +51,9 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.WindowManager
+import android.widget.Toast
 import dagger.hilt.android.AndroidEntryPoint
 import com.google.gson.Gson
 import io.chaldeaprjkt.gamespace.R
@@ -69,7 +71,9 @@ import io.github.miner7222.gamespace.GameAspectRatioGesture
 import io.github.miner7222.gamespace.GameAspectRatioTile
 import io.github.miner7222.gamespace.GameFrameInterpTile
 import io.github.miner7222.gamespace.GameSuperResolutionTile
+import io.github.miner7222.gamespace.TouchGuardController
 import io.github.miner7222.gamespace.TouchPolicySession
+import io.github.miner7222.gamespace.gamebar.RecordingPhase
 import io.github.miner7222.gamespace.gamebar.SessionStartStatus
 import io.github.miner7222.gamespace.gamebar.SessionStatusChip
 import io.github.miner7222.gamespace.gamebar.SessionStatusOverlay
@@ -83,6 +87,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint(Service::class)
@@ -145,6 +151,49 @@ class SessionService : Hilt_SessionService() {
     private lateinit var aspectRatioGesture: GameAspectRatioGesture
     private lateinit var screenOffSession: ScreenOffSessionController
     private lateinit var mapperController: MapperController
+    private lateinit var touchGuard: TouchGuardController
+    // The dashboard, the mini bar or the mapper editor is open.
+    private var uiBlocking = false
+    private var touchGuardLocked = false
+
+    private val touchGuardHost = object : TouchGuardController.Host {
+        override fun minutes(): Int = appSettings.inGameOptions.current(GameOption.TOUCH_GUARD)
+
+        override fun isBlocked(): Boolean = uiBlocking || !sidebar.gameTaskFullscreen ||
+            callListener.isCallActive || screenOffSession.isPendingOrBlanked ||
+            mapperController.isPlaying || !tileRepository.isRecordingStateKnown ||
+            tileRepository.recordingState.value.phase != RecordingPhase.IDLE
+
+        /**
+         * Full screen is not focus: another app, or another task of the game in a window, can be in
+         * front of the full-screen task.
+         */
+        override fun focusQuery(): () -> Boolean {
+            val manager = taskManager
+            val gameTask = sidebar.gameTaskId
+            val user = sessionUserId
+            val packageName = gamePackage
+            return {
+                val task = manager.focusedRootTaskInfo
+                task != null && task.taskId == gameTask && task.userId == user &&
+                    task.displayId == Display.DEFAULT_DISPLAY && task.topActivity?.packageName == packageName
+            }
+        }
+
+        override fun setLocked(locked: Boolean) {
+            touchGuardLocked = locked
+            if (locked) startStatus.cancel()
+            sidebar.setTouchGuardLocked(locked)
+            updateGestureBlocking()
+            updateDanmakuVisibility()
+        }
+
+        override fun onManualRefused() {
+            Toast.makeText(this@SessionService, R.string.touch_guard_blocked, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updateGestureBlocking() = aspectRatioGesture.setUiBlocked(uiBlocking || touchGuardLocked)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val modeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -328,18 +377,22 @@ class SessionService : Hilt_SessionService() {
             mediaVolume = mediaVolume,
             music = music,
         )
+        touchGuard = TouchGuardController(this, windowManager, touchGuardHost)
         sidebar.onGameTaskVisibilityChanged = {
             publishTouchPolicy()
             updateDanmakuVisibility()
             updateAspectRatioGesture()
+            touchGuard.evaluate()
         }
         sidebar.onCreate()
         startStatus = SessionStatusOverlay(this, windowManager) { sidebar.openDashboard() }
         aspectRatioGesture = GameAspectRatioGesture(this, windowManager, mainHandler,
             aspectRatioTile)
         sidebar.onUiBlockingChanged = {
-            aspectRatioGesture.setUiBlocked(it)
+            uiBlocking = it
+            updateGestureBlocking()
             if (it) startStatus.cancel()
+            touchGuard.evaluate()
         }
         screenOffSession = ScreenOffSessionController(this)
         screenOffSession.onNotice = { notice ->
@@ -351,8 +404,20 @@ class SessionService : Hilt_SessionService() {
         tileRepository.onScreenOff = {
             if (!suspended && frameworkSessionActive && frameworkGameVisible) screenOffSession.request()
         }
-        callListener.onIncomingCall = { screenOffSession.end() }
+        tileRepository.onTouchGuard = {
+            touchGuard.requestManual()
+            sidebar.closeForTouchGuard { touchGuard.onManualUiGone() }
+        }
+        modeScope.launch {
+            tileRepository.recordingState.map { it.phase }.distinctUntilChanged()
+                .collect { touchGuard.evaluate() }
+        }
+        callListener.onIncomingCall = {
+            touchGuard.onInterrupted()
+            screenOffSession.end()
+        }
         callListener.onCallActiveChanged = { active ->
+            touchGuard.onInterrupted()
             if (active) {
                 suspensionReasons.add(SuspensionReason.CALL)
                 suspendGameSession()
@@ -480,6 +545,7 @@ class SessionService : Hilt_SessionService() {
 
     private fun updateGameUiVisibility() {
         val show = frameworkGameVisible && gamePackage != null && !suspended
+        if (!show) touchGuard.onSessionActive(false)
         sidebar.setGameVisible(show)
         tileRepository.setScreenshotSessionVisible(show)
         publishTouchPolicy()
@@ -488,6 +554,7 @@ class SessionService : Hilt_SessionService() {
         callListener.setGameVisible(show)
         publishSessionStatus()
         startStatus.setGameVisible(show)
+        if (show) touchGuard.onSessionActive(true)
     }
 
     // The touch-consuming bands only belong over a fullscreen game task.
@@ -504,7 +571,7 @@ class SessionService : Hilt_SessionService() {
             !suspended && sidebar.gameTaskFullscreen
         session.setGameWindowed(!fullscreen)
         tileRepository.setGameFullscreen(fullscreen)
-        danmakuService.setGameVisible(fullscreen)
+        danmakuService.setGameVisible(fullscreen && !touchGuardLocked)
         updateWindowBlurs(fullscreen)
     }
 
@@ -684,6 +751,7 @@ class SessionService : Hilt_SessionService() {
     }
 
     private fun stopGameSession() {
+        touchGuard.onSessionActive(false)
         resumeModeJob?.cancel()
         resumeModeJob = null
         announceOnResume = false
@@ -788,6 +856,7 @@ class SessionService : Hilt_SessionService() {
         sidebar.refreshInGameOptions()
         callListener.refreshInGameOptions()
         danmakuService.refreshInGameOptions()
+        touchGuard.refreshMinutes()
         tileRepository.refreshPlatformStates()
         publishSessionStatus()
     }
@@ -884,6 +953,8 @@ class SessionService : Hilt_SessionService() {
     }
 
     override fun onDestroy() {
+        // First, so that no later step can leave the game covered.
+        touchGuard.stop()
         clearPendingStart()
         Log.d(TAG, "SessionService destroyed")
         if (taskListenerRegistered) {
@@ -910,6 +981,7 @@ class SessionService : Hilt_SessionService() {
         brightnessInteractor.onToggleAutoMode = null
         brightnessInteractor.onSetBrightness = null
         tileRepository.onScreenOff = null
+        tileRepository.onTouchGuard = null
         screenOffSession.onNotice = null
         callListener.onIncomingCall = null
         callListener.onCallActiveChanged = null

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- A touch point, crossed out. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.5,12A3.5,3.5 0,1 1,15.5 12A3.5,3.5 0,1 1,8.5 12Z" />
+    <path
+        android:pathData="M8.87,4.64A8,8 0,0 1,19.36 15.13M15.13,19.36A8,8 0,0 1,4.64 8.87M4.5,4.5L19.5,19.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2" />
+</vector>

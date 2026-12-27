@@ -8,6 +8,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -38,9 +39,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import io.chaldeaprjkt.gamespace.R
+import io.github.miner7222.gamespace.TouchGuardPolicy
 import io.github.miner7222.gamespace.TouchSensitivitySettings
 
-internal data class GameOptionsSnapshot(val effective: Map<GameOption, Int>, val changed: Set<GameOption>, val available: List<GameOption>, val runtimeMode: Int?, val touchChanged: Boolean)
+internal data class GameOptionsSnapshot(val effective: Map<GameOption, Int>, val changed: Set<GameOption>, val available: List<GameOption>, val runtimeMode: Int?, val touchChanged: Boolean,
+    /** Milliseconds, or null when it is not known. */
+    val screenTimeout: Long?)
 
 @Composable
 internal fun rememberGameOptions(store: InGameOptions, packageName: String): GameOptionsSnapshot {
@@ -53,6 +57,8 @@ internal fun rememberGameOptions(store: InGameOptions, packageName: String): Gam
         }
         context.contentResolver.registerContentObserver(Settings.Secure.getUriFor("ax_gaming_gesture_lock"),
             false, gestureObserver, context.userId)
+        context.contentResolver.registerContentObserver(Settings.System.getUriFor(
+            Settings.System.SCREEN_OFF_TIMEOUT), false, gestureObserver, context.userId)
         // Touch overrides and defaults change the per-game rows without touching the option store.
         listOf(TouchSensitivitySettings.OVERRIDES, TouchSensitivitySettings.DEFAULTS).forEach { key ->
             context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false,
@@ -73,7 +79,9 @@ internal fun rememberGameOptions(store: InGameOptions, packageName: String): Gam
             else overrides[it] ?: store.global(it)
         }, overrides.keys, store.availableOptions().filter { packageName.isEmpty() || !it.globalOnly },
             if (SessionOptions.packageName(context) == packageName) SessionOptions.mode(context) else null,
-            packageName.isNotEmpty() && TouchSensitivitySettings.hasOverrides(context, packageName))
+            packageName.isNotEmpty() && TouchSensitivitySettings.hasOverrides(context, packageName),
+            Settings.System.getIntForUser(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT,
+                0, context.userId).takeIf { it > 0 }?.toLong())
     }
 }
 
@@ -184,6 +192,15 @@ internal fun GameOptionsContent(packageName: String?, expanded: Boolean, onBack:
                                 })
                         }
                     }
+                    if (GameOption.TOUCH_GUARD in options) {
+                        val minutes = if (packageName == null) store.global(GameOption.TOUCH_GUARD)
+                            else snapshot.effective.getValue(GameOption.TOUCH_GUARD)
+                        val timeout = snapshot.screenTimeout
+                        if (timeout != null && TouchGuardPolicy.screenTurnsOffFirst(minutes, timeout,
+                                stayAwake = snapshot.effective[GameOption.AWAKE] == 1)) {
+                            TouchGuardTimeoutNote(timeout) { store.setGlobal(GameOption.AWAKE, 1) }
+                        }
+                    }
                     if (touchRows) TouchRows(packageName,
                         gestureRow = if (GameOption.GESTURES in snapshot.available) {
                             { shape ->
@@ -273,6 +290,17 @@ internal fun GameOptionsContent(packageName: String?, expanded: Boolean, onBack:
                     }
                 }
             } }, confirmButton = { TextButton(onClick = { choice = null }) { Text(stringResource(android.R.string.cancel)) } })
+    }
+}
+
+@Composable
+private fun TouchGuardTimeoutNote(timeout: Long, onStayAwake: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Text(stringResource(R.string.touch_guard_timeout_note, DateUtils.formatDuration(timeout)),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = onStayAwake, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.touch_guard_stay_awake))
+        }
     }
 }
 

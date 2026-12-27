@@ -26,6 +26,9 @@ class RecordingStateController {
     val state: StateFlow<RecordingState> = mutableState.asStateFlow()
     private var listening = false
     private var observed = false
+    /** False until the recorder has answered, and after an incomplete answer; [state] says idle then. */
+    var isKnown = false
+        private set
     private val tick = object : Runnable {
         override fun run() {
             val current = state.value
@@ -54,6 +57,7 @@ class RecordingStateController {
             else if (previous.phase == RecordingPhase.ACTIVE) previous.startedAtElapsedRealtime
             else if (observed) SystemClock.elapsedRealtime() else null
         observed = true
+        isKnown = platformState.getBoolean("complete", false)
         handler.removeCallbacks(tick)
         mutableState.value = RecordingState(phase, start,
             start?.let { (SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) })
@@ -63,6 +67,7 @@ class RecordingStateController {
     fun dispose() {
         listening = false
         observed = false
+        isKnown = false
         handler.removeCallbacks(tick)
         mutableState.value = RecordingState()
     }

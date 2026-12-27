@@ -237,6 +237,7 @@ class SystemToggles(private val context: Context) {
     private val recordReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             onRecording?.invoke(Bundle().apply {
+                putBoolean("complete", intent.hasExtra(EXTRA_RECORDING))
                 putBoolean("active", intent.getBooleanExtra(EXTRA_RECORDING, false))
                 putBoolean("starting", intent.getBooleanExtra(EXTRA_STARTING, false))
             })

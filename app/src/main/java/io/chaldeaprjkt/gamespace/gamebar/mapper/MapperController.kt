@@ -159,6 +159,9 @@ class MapperController(
 
     val isEditing: Boolean get() = editing
 
+    /** A key map runs now, so a held key can hold down an injected touch. */
+    val isPlaying: Boolean get() = keyMonitor != null
+
     private fun startPlayMode(mappings: List<TapMapping>) {
         injector.start(mappings)
         keyMonitor?.stop()

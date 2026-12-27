@@ -44,6 +44,22 @@
         <item>10</item>
     </string-array>
 
+    <string-array name="touch_guard_entries" translatable="false">
+        <item>@string/touch_guard_off</item>
+        <item>@string/touch_guard_1m</item>
+        <item>@string/touch_guard_3m</item>
+        <item>@string/touch_guard_5m</item>
+        <item>@string/touch_guard_10m</item>
+    </string-array>
+
+    <string-array name="touch_guard_values" translatable="false">
+        <item>0</item>
+        <item>1</item>
+        <item>3</item>
+        <item>5</item>
+        <item>10</item>
+    </string-array>
+
     <string-array name="notification_mode_values" translatable="false">
         <item>0</item>
         <item>1</item>
