@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="library_open">開啟遊戲庫</string>
+    <string name="app_volume_link_title">應用程式音量</string>
+    <string name="library_continue">繼續遊戲</string>
+    <string name="library_recent">最近玩過</string>
+    <string name="library_sort_name">名稱</string>
+    <string name="library_sort">排序</string>
+    <string name="library_play">開始遊戲</string>
+    <string name="library_launch">啟動</string>
+    <string name="library_open_game_settings">開啟遊戲設定</string>
+    <string name="library_game_settings">遊戲設定</string>
+    <string name="library_last_played">上次遊玩：%1$s</string>
+    <string name="library_played">%1$s 玩過</string>
+    <string name="library_never_played">尚未遊玩</string>
+    <string name="library_empty_title">尚無遊戲</string>
+    <string name="library_empty_auto">已安裝的遊戲會自動顯示在這裡。</string>
+    <string name="library_empty_manual">新增遊戲即可建立遊戲庫。</string>
+    <string name="library_mode_performance_summary">優先維持影格率。裝置溫度可能較高且耗電較快。</string>
+    <string name="library_also_show_home">同時顯示在主畫面</string>
+    <string name="library_app_info">應用程式資訊</string>
+    <string name="library_remove">從遊戲庫移除</string>
+    <string name="library_removed">已從遊戲庫移除 %1$s</string>
+    <string name="library_undo">復原</string>
+    <string name="library_hide_title">從主畫面和應用程式清單隱藏遊戲</string>
+    <string name="library_hide_confirmation_title">要隱藏遊戲嗎？</string>
+    <string name="library_hide_confirmation_body">遊戲庫中的遊戲將不會顯示在主畫面或應用程式清單中。</string>
+    <string name="library_hide_action">隱藏</string>
+    <string name="library_options_defaults">與預設值相同</string>
+    <string name="library_option_changed">已針對此遊戲變更</string>
+    <string name="library_reset_defaults">重設為預設值</string>
+    <string name="library_back">返回</string>
+    <string name="library_hide_sidebar_title">隱藏側邊欄</string>
+    <string name="library_gesture_lock_summary">需滑動兩次才能觸發系統手勢</string>
+    <string name="library_bypass_summary">由充電器直接供電，不為電池充電</string>
+    <string name="game_mode_none">無</string>
+    <string name="game_mode_none_summary">將效能交由系統管理</string>
+    <string name="library_tuning_off">「無」模式下已關閉</string>
+    <string name="library_default_mode">預設偏好模式</string>
+    <string name="multi_window_link_title">多視窗</string>
+    <plurals name="library_options_count">
+        <item quantity="other">已變更 %d 項</item>
+    </plurals>
+</resources>
