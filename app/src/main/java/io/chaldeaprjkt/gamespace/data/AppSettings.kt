@@ -169,6 +169,11 @@ class AppSettings @Inject constructor(private val context: Context) {
         get() = db.getBoolean(KEY_TILES_FROM_HANDLE, false)
         set(value) = db.edit().putBoolean(KEY_TILES_FROM_HANDLE, value).apply()
 
+    /** Tiles shown beside the mini bar, in the order they were chosen. */
+    var miniTiles: List<String>
+        get() = db.getString(KEY_MINI_TILES, null)?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+        set(value) = db.edit().putString(KEY_MINI_TILES, value.joinToString(",")).apply()
+
     var tileOrder: List<String>
         get() = db.getString(KEY_TILE_ORDER, null)?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
         set(value) = db.edit().putString(KEY_TILE_ORDER, value.joinToString(",")).apply()
@@ -260,6 +265,7 @@ class AppSettings @Inject constructor(private val context: Context) {
         const val KEY_MENU_OPACITY = "gamespace_menu_opacity"
         const val KEY_HANDLE_AUTO_HIDE = "gamespace_handle_auto_hide"
         const val KEY_TILES_FROM_HANDLE = "gamespace_tiles_from_handle"
+        const val KEY_MINI_TILES = "gamespace_mini_tiles"
         const val KEY_TILE_ORDER_VERSION = "tile_order_version"
         const val KEY_TILE_ORDER = "tile_order"
         const val KEY_PREFERRED_TILE_ORDER = "preferred_tile_order"

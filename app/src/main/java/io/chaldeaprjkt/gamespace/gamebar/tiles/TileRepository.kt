@@ -287,6 +287,14 @@ class TileRepository @Inject constructor(
         if (on && !gameFullscreen.value) reportActionMessage(id, context.getString(R.string.tile_full_screen_only))
     }
 
+    /** Runs a tap on [tile]. True when the caller must open its detail page. */
+    fun activate(tile: TileAction): Boolean {
+        if (tile.togglesLastChoice) return !tile.toggleLastChoice()
+        if (tile.id == Feature.SCREEN_RECORD && recordingState.value.phase == RecordingPhase.ACTIVE) stopRecording()
+        else tile.toggle()
+        return tile.id == "touch_sensitivity" || tile.options.isNotEmpty()
+    }
+
     fun reportActionMessage(id: String, message: String) {
         publishResult(id, TileActionResult(message, successful = true))
     }
@@ -404,6 +412,45 @@ class TileRepository @Inject constructor(
 
     private val _tiles = mutableStateListOf<TileAction>()
     val tiles: SnapshotStateList<TileAction> get() = _tiles
+
+    private val miniTileState = mutableStateOf(appSettings.miniTiles)
+
+    /** The saved mini bar shortcuts, including ids that cannot be shown now. */
+    var miniTileIds: List<String>
+        get() = miniTileState.value
+        set(value) {
+            miniTileState.value = value
+            appSettings.miniTiles = value
+        }
+
+    /** The shortcuts the mini bar can show now. */
+    val miniTiles: List<TileAction>
+        get() = miniTileIds.mapNotNull { id -> _availableTiles.find { it.id == id && canBeMiniTile(it) } }
+
+    /** Tiles offered as shortcuts; a chosen one stays listed while it is unavailable. */
+    val miniTileChoices: List<TileAction>
+        get() {
+            val addable = addableTiles.map { it.id }
+            return catalogue.filter { canBeMiniTile(it) && (it.id in addable || it.id in miniTileIds) }
+        }
+
+    val miniTilesFull: Boolean get() = knownMiniTileIds().size >= MAX_MINI_TILES
+
+    fun setMiniTile(id: String, chosen: Boolean) {
+        val ids = miniTileIds
+        miniTileIds = when {
+            !chosen -> ids - id
+            id in ids || miniTilesFull -> return
+            // An id without a tile is kept until its place is needed.
+            ids.size < MAX_MINI_TILES -> ids + id
+            else -> knownMiniTileIds() + id
+        }
+    }
+
+    private fun knownMiniTileIds() = miniTileIds.filter { id -> catalogue.any { it.id == id } }
+
+    // A dialog needs the dashboard, and only the dashboard explains how the screen turns on again.
+    private fun canBeMiniTile(tile: TileAction) = tile.kind != TileKind.DIALOG && tile.id != "screen_off"
 
     val isBrightnessVisible: MutableState<Boolean> = mutableStateOf(appSettings.brightnessEnabled)
     val isFpsGraphVisible: MutableState<Boolean> = mutableStateOf(appSettings.fpsGraphEnabled)
@@ -641,6 +688,7 @@ class TileRepository @Inject constructor(
     }
 
     companion object {
+        const val MAX_MINI_TILES = 4
         private const val TILE_ORDER_VERSION = 3
         private const val RINGER_NO_CHANGE = 3
         private val DEFAULT_MAIN_ORDER = listOf(

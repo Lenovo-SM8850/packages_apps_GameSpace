@@ -210,16 +210,7 @@ fun GamePanelCard(
     LaunchedEffect(tileRepository) {
         tileRepository.actionResults.collect { completion -> message(completion.result.message) }
     }
-    val activateTile: (TileAction) -> Unit = { tile ->
-        if (tile.togglesLastChoice) {
-            if (!tile.toggleLastChoice()) dialogTile = tile
-        } else if (tile.id == "screen_record" && tileRepository.recordingState.value.phase == RecordingPhase.ACTIVE) {
-            tileRepository.stopRecording()
-        } else tile.toggle()
-        if (!tile.togglesLastChoice && (tile.id == "touch_sensitivity" || tile.options.isNotEmpty())) {
-            dialogTile = tile
-        }
-    }
+    val activateTile: (TileAction) -> Unit = { tile -> if (tileRepository.activate(tile)) dialogTile = tile }
     DisposableEffect(music, gamePackage) {
         music.register(gamePackage)
         onDispose { music.unregister() }
@@ -1009,10 +1000,13 @@ fun TileEditPanel(repository: TileRepository, apps: List<AppInfo>, mainCount: In
             Text(stringResource(R.string.dashboard_edit), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             TextButton(modifier = Modifier.semantics { contentDescription = context.getString(R.string.tile_reset_to_default) }, onClick = {
                 val previous = drag.tileIds()
+                val previousShortcuts = repository.miniTileIds
                 repository.resetToDefault()
+                repository.miniTileIds = emptyList()
                 drag.replaceTiles(repository.tiles.toList())
                 onUndoable(context.getString(R.string.dashboard_reset)) {
                     repository.updateTileSelection(previous)
+                    repository.miniTileIds = previousShortcuts
                     drag.replaceTiles(repository.tiles.toList())
                 }
             }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.dashboard_reset_short), fontSize = 12.sp) }
@@ -1130,6 +1124,20 @@ fun TileEditPanel(repository: TileRepository, apps: List<AppInfo>, mainCount: In
                                 leadingIcon = { Icon(Icons.Rounded.Add, null, Modifier.size(16.dp)) })
                         }
                     }
+                }
+            }
+            Text(stringResource(R.string.mini_tiles_title), Modifier.padding(top = 20.dp), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.mini_tiles_summary), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 48.dp) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repository.miniTileChoices.forEach { tile -> key(tile.id) {
+                        val chosen = tile.id in repository.miniTileIds
+                        FilterChip(selected = chosen, onClick = { repository.setMiniTile(tile.id, !chosen) },
+                            enabled = chosen || !repository.miniTilesFull,
+                            label = { FitLabel(tile.label, tile.shortLabel) },
+                            leadingIcon = if (chosen) ({ Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }) else null)
+                    } }
                 }
             }
         }

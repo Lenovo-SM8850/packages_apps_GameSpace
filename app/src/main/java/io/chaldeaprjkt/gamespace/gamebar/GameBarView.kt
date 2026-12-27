@@ -48,11 +48,17 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,6 +67,9 @@ import com.android.compose.animation.scene.SceneTransitionLayout
 import com.android.compose.animation.scene.SwipeDetector
 import com.android.compose.animation.scene.rememberMutableSceneTransitionLayoutState
 import io.chaldeaprjkt.gamespace.R
+import io.chaldeaprjkt.gamespace.gamebar.tiles.TileAction
+import io.chaldeaprjkt.gamespace.gamebar.tiles.TileKind
+import io.chaldeaprjkt.gamespace.gamebar.tiles.TileRepository
 import io.github.miner7222.gamespace.FitLabel
 import io.github.miner7222.gamespace.gamebar.RecordingPhase
 import io.github.miner7222.gamespace.gamebar.RecordingState
@@ -78,18 +87,48 @@ internal const val HANDLE_HEIGHT_DP = 80
 internal const val MINI_WIDTH_DP = 136
 internal const val MINI_HEIGHT_DP = 128
 internal const val MINI_RECORDING_HEIGHT_DP = 184
+internal const val MINI_SHORTCUT_GAP_DP = 8
+internal const val MINI_SHORTCUTS_WIDTH_DP = 60
+internal const val MINI_SHORTCUTS_HEIGHT_DP =
+    TileRepository.MAX_MINI_TILES * 48 + (TileRepository.MAX_MINI_TILES - 1) * 4 + 12
+
+/** The window holds the largest mini bar, and the shortcuts beside it when there are any. */
+internal fun miniWindowWidthDp(shortcuts: Boolean) =
+    if (shortcuts) MINI_WIDTH_DP + MINI_SHORTCUT_GAP_DP + MINI_SHORTCUTS_WIDTH_DP else MINI_WIDTH_DP
+
+internal fun miniWindowHeightDp(shortcuts: Boolean) =
+    if (shortcuts) maxOf(MINI_RECORDING_HEIGHT_DP, MINI_SHORTCUTS_HEIGHT_DP) else MINI_RECORDING_HEIGHT_DP
 
 internal fun miniWidthDp(showStats: Boolean) =
     if (showStats) 76 else MINI_WIDTH_DP
 
-internal fun miniDashboardOnly(showStats: Boolean, recording: Boolean) = showStats && !recording
+/** The bar would offer nothing but the dashboard, so the handle opens that directly. */
+internal fun miniDashboardOnly(showStats: Boolean, recording: Boolean, shortcuts: Boolean) =
+    showStats && !recording && !shortcuts
 
 internal fun miniHeightDp(showStats: Boolean, recording: Boolean) = when {
-    miniDashboardOnly(showStats, recording) -> 68
+    showStats && !recording -> 68
     recording && !showStats -> MINI_RECORDING_HEIGHT_DP
     else -> MINI_HEIGHT_DP
 }
 
+/** Where the mini bar and its shortcuts are laid out in the window; empty while they are not. */
+private class MiniBounds {
+    val bar = Rect()
+    val shortcuts = Rect()
+
+    fun clear() {
+        bar.setEmpty()
+        shortcuts.setEmpty()
+    }
+}
+
+private fun Rect.setToBoundsOf(coordinates: LayoutCoordinates) {
+    val bounds = coordinates.boundsInRoot()
+    set(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.right.roundToInt(), bounds.bottom.roundToInt())
+}
+
+/** [onContentBoundsChanged] gets the handle or bar and, apart from it, the shortcuts or an empty rectangle. */
 @Composable
 fun GameBarView(
     showFps: Boolean,
@@ -99,6 +138,8 @@ fun GameBarView(
     idleAlpha: Float,
     dockedOnLeft: Boolean,
     recording: RecordingState,
+    shortcuts: List<TileAction>,
+    onShortcut: (TileAction) -> Unit,
     onShowPanel: (expandFps: Boolean) -> Unit,
     onStopRecording: () -> Unit,
     pillExpanded: Boolean,
@@ -110,7 +151,7 @@ fun GameBarView(
     onDragStart: () -> Pair<Int, Int>,
     onDragUpdate: (Int, Int) -> Unit,
     onDragEnd: (Int, Int) -> Unit,
-    onContentBoundsChanged: (Rect) -> Unit,
+    onContentBoundsChanged: (bar: Rect, shortcuts: Rect) -> Unit,
 ) {
     val state = rememberMutableSceneTransitionLayoutState(
         initialScene = GameBarScenes.Handle,
@@ -169,6 +210,16 @@ fun GameBarView(
     // Observe without consuming: taps, swipes and held fingers all postpone collapse.
     val currentInteraction by rememberUpdatedState(onInteraction)
     val currentContentBoundsChanged by rememberUpdatedState(onContentBoundsChanged)
+    val hasShortcuts = shortcuts.isNotEmpty()
+    // The bar and its shortcuts take touches apart, so the gap between them stays with the game.
+    val split = pillExpanded && hasShortcuts
+    val currentSplit by rememberUpdatedState(split)
+    val miniBounds = remember { MiniBounds() }
+    val reportMiniBounds = {
+        if (currentSplit && !miniBounds.bar.isEmpty && !miniBounds.shortcuts.isEmpty) {
+            currentContentBoundsChanged(miniBounds.bar, miniBounds.shortcuts)
+        }
+    }
     Layout(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -186,25 +237,55 @@ fun GameBarView(
         SceneTransitionLayout(state = state, swipeDetector = noSwipe) {
             scene(GameBarScenes.Handle) {
                 EdgeHandle(isLocked, dockedOnLeft, animatedAlpha,
-                    miniDashboardOnly(showFps, activeRecording), activeRecording, onExpanded,
+                    miniDashboardOnly(showFps, activeRecording, hasShortcuts), activeRecording, onExpanded,
                     Modifier.element(GameBarElements.HandleContent).then(dragModifier))
             }
             scene(GameBarScenes.MiniBar) {
-                MiniBar(fpsText, showFps, dockedOnLeft, recording, onShowPanel, onStopRecording, onCollapsed,
-                    Modifier.element(GameBarElements.MiniBarContent))
+                val element = Modifier.element(GameBarElements.MiniBarContent)
+                if (!hasShortcuts) {
+                    MiniBar(fpsText, showFps, dockedOnLeft, recording, onShowPanel, onStopRecording, onCollapsed, element)
+                } else {
+                    DisposableEffect(miniBounds) { onDispose { miniBounds.clear() } }
+                    Row(element, horizontalArrangement = Arrangement.spacedBy(MINI_SHORTCUT_GAP_DP.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        val column: @Composable () -> Unit = {
+                            ShortcutColumn(shortcuts, onShortcut, Modifier.onGloballyPositioned {
+                                miniBounds.shortcuts.setToBoundsOf(it)
+                                reportMiniBounds()
+                            })
+                        }
+                        if (!dockedOnLeft) column()
+                        MiniBar(fpsText, showFps, dockedOnLeft, recording, onShowPanel, onStopRecording, onCollapsed,
+                            Modifier, Modifier.onGloballyPositioned {
+                                miniBounds.bar.setToBoundsOf(it)
+                                reportMiniBounds()
+                            })
+                        if (dockedOnLeft) column()
+                    }
+                }
             }
         }
     }) { measurables, constraints ->
         val scene = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        // Shortcuts that fade out take no touches: only the handle's place stays.
+        val handleOnly = hasShortcuts && !pillExpanded
+        val touchWidth = if (handleOnly) HANDLE_WIDTH_DP.dp.roundToPx() else scene.width
+        val touchHeight = if (handleOnly) HANDLE_HEIGHT_DP.dp.roundToPx() else scene.height
         layout(constraints.maxWidth, constraints.maxHeight) {
-            val left = if (dockedOnLeft) 0 else constraints.maxWidth - scene.width
-            val top = (anchorY - scene.height / 2).coerceIn(0,
-                (constraints.maxHeight - scene.height).coerceAtLeast(0))
-            scene.place(left, top)
-            // Report the same animated bounds used for placement, even when the window is unchanged.
-            currentContentBoundsChanged(Rect(left.coerceAtLeast(0), top,
-                (left + scene.width).coerceAtMost(constraints.maxWidth),
-                (top + scene.height).coerceAtMost(constraints.maxHeight)))
+            fun leftOf(width: Int) = if (dockedOnLeft) 0 else constraints.maxWidth - width
+            fun topOf(height: Int) = (anchorY - height / 2).coerceIn(0,
+                (constraints.maxHeight - height).coerceAtLeast(0))
+            scene.place(leftOf(scene.width), topOf(scene.height))
+            if (split) {
+                reportMiniBounds()
+            } else {
+                // Report the same animated bounds used for placement, even when the window is unchanged.
+                val left = leftOf(touchWidth)
+                val top = topOf(touchHeight)
+                currentContentBoundsChanged(Rect(left.coerceAtLeast(0), top,
+                    (left + touchWidth).coerceAtMost(constraints.maxWidth),
+                    (top + touchHeight).coerceAtMost(constraints.maxHeight)), Rect())
+            }
         }
     }
 }
@@ -254,6 +335,8 @@ private fun MiniBar(
     onStopRecording: () -> Unit,
     onCollapsed: () -> Unit,
     modifier: Modifier,
+    // Applied inside the space at the screen edge, so it sees the bar itself.
+    barModifier: Modifier = Modifier,
 ) {
     val battery = rememberBatteryInfo()
     val thermalSevere = rememberThermalSevere()
@@ -265,6 +348,7 @@ private fun MiniBar(
     var swipe by remember { mutableFloatStateOf(0f) }
     Column(modifier.requiredSize(width, height)
         .padding(start = if (onLeft) 8.dp else 0.dp, end = if (onLeft) 0.dp else 8.dp)
+        .then(barModifier)
         .pointerInput(onLeft) {
             val threshold = 32.dp.toPx()
             var collapseSent = false
@@ -326,6 +410,41 @@ private fun MiniBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ShortcutColumn(tiles: List<TileAction>, onTile: (TileAction) -> Unit, modifier: Modifier) {
+    val shape = RoundedCornerShape(32.dp)
+    Column(modifier
+        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = overlayPanelAlpha()), shape)
+        .border(overlayBorder(), shape)
+        .padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        tiles.forEach { tile -> key(tile.id) { ShortcutButton(tile) { onTile(tile) } } }
+    }
+}
+
+@Composable
+private fun ShortcutButton(tile: TileAction, onClick: () -> Unit) {
+    val on by tile.observeEnabled()
+    val toggle = tile.kind == TileKind.TOGGLE
+    val state = stringResource(if (on) R.string.dashboard_on else R.string.dashboard_off)
+    val description = listOfNotNull(tile.label, if (tile.kind == TileKind.CYCLE) tile.valueLine else null)
+        .joinToString(", ")
+    Box(Modifier.size(48.dp).clip(CircleShape)
+        .background(if (on) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = overlayInnerAlpha()))
+        .semantics(mergeDescendants = true) {
+            contentDescription = description
+            if (toggle) {
+                toggleableState = if (on) ToggleableState.On else ToggleableState.Off
+                stateDescription = state
+            }
+        }
+        .clickable(role = if (toggle) Role.Switch else Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(painterResource(tile.icon), null, Modifier.size(24.dp),
+            tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

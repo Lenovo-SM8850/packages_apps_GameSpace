@@ -35,6 +35,7 @@ import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
 import android.view.*
+import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import android.window.OnBackInvokedCallback
 import androidx.activity.OnBackPressedDispatcher
@@ -210,11 +211,16 @@ class GameSidebar(
     private val pillExpandedState = mutableStateOf(false)
     private val barAnchorState = mutableIntStateOf(0)
     private val barTouchBounds = Rect()
+    // The column beside the open mini bar; empty while there is none.
+    private val shortcutTouchBounds = Rect()
+    private var shortcutTileId: String? = null
     private val syncBarTouchRegion = Runnable {
         if (::gameBarView.isInitialized && gameBarView.isAttachedToWindow) {
             // Compose can place scenes during drawing, after ViewRoot computed internal insets.
             // Publish on the next traversal without changing the native surface bounds.
-            gameBarView.viewRootImpl?.setTouchableRegion(Region(barTouchBounds))
+            val region = Region(barTouchBounds)
+            if (!shortcutTouchBounds.isEmpty) region.op(shortcutTouchBounds, Region.Op.UNION)
+            gameBarView.viewRootImpl?.setTouchableRegion(region)
         }
     }
     private var handleCenterY = 0
@@ -328,6 +334,7 @@ class GameSidebar(
         if (!syncEdgeSwipeMonitor()) handleHidden = false
         val wasVisible = gameBarView.visibility == View.VISIBLE
         val show = canShowHandle() && !handleHidden
+        if (show && !wasVisible) syncBarWindow()
         gameBarView.visibility = if (show) View.VISIBLE else View.INVISIBLE
         // Any path that shows the handle again leaves it with a running hide timer.
         if (show && !wasVisible && appSettings.handleAutoHide) scheduleIdle()
@@ -441,8 +448,14 @@ class GameSidebar(
                             appSettings.registerPreferenceListener(listener)
                             awaitDispose { appSettings.unregisterPreferenceListener(listener) }
                         }
-                        LaunchedEffect(showFpsState.value, recording.phase) {
-                            if (miniDashboardOnly(showFpsState.value, recording.phase == RecordingPhase.ACTIVE)) {
+                        val shortcuts = tileRepository.miniTiles
+                        LaunchedEffect(shortcuts.isNotEmpty()) { syncBarWindow() }
+                        LaunchedEffect(tileRepository) {
+                            tileRepository.actionResults.collect { showShortcutResult(it) }
+                        }
+                        LaunchedEffect(showFpsState.value, recording.phase, shortcuts.isNotEmpty()) {
+                            if (miniDashboardOnly(showFpsState.value, recording.phase == RecordingPhase.ACTIVE,
+                                    shortcuts.isNotEmpty())) {
                                 setPillExpanded(false)
                             }
                         }
@@ -464,6 +477,8 @@ class GameSidebar(
                                 idleAlpha = (idleOpacity / 100f).coerceIn(0.2f, 1f),
                                 dockedOnLeft = dockedOnLeftState.value,
                                 recording = recording,
+                                shortcuts = shortcuts,
+                                onShortcut = { tile -> handler.post { activateShortcut(tile) } },
                                 onShowPanel = { expandFps -> handler.post { showPanel(expandFps) } },
                                 onStopRecording = { if (sessionActive) tileRepository.stopRecording() },
                                 pillExpanded = pillExpandedState.value,
@@ -508,12 +523,11 @@ class GameSidebar(
                                     runCatching { wm.updateViewLayout(gameBarView, gameBarLayoutParam) }
                                     scheduleIdle()
                                 },
-                                onContentBoundsChanged = { bounds ->
-                                    if (barTouchBounds != bounds) {
-                                        barTouchBounds.set(bounds)
-                                        updateGestureExclusions()
-                                        gameBarView.removeCallbacks(syncBarTouchRegion)
-                                        gameBarView.post(syncBarTouchRegion)
+                                onContentBoundsChanged = { bar, column ->
+                                    if (barTouchBounds != bar || shortcutTouchBounds != column) {
+                                        barTouchBounds.set(bar)
+                                        shortcutTouchBounds.set(column)
+                                        publishBarBounds()
                                     }
                                 },
                             )
@@ -530,11 +544,13 @@ class GameSidebar(
 
                 override fun onViewDetachedFromWindow(view: View) {
                     view.removeCallbacks(syncBarTouchRegion)
+                    shortcutTouchBounds.setEmpty()
                 }
             })
             setOnTouchListener { _, event ->
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && pillExpanded &&
-                    !barTouchBounds.contains(event.x.toInt(), event.y.toInt())) {
+                    !barTouchBounds.contains(event.x.toInt(), event.y.toInt()) &&
+                    !shortcutTouchBounds.contains(event.x.toInt(), event.y.toInt())) {
                     setPillExpanded(false)
                     true
                 } else false
@@ -938,10 +954,32 @@ class GameSidebar(
         }
     }
 
+    private fun activateShortcut(tile: TileAction) {
+        if (!sessionActive || shouldClose) return
+        // A click from a screen reader sends no touch that would restart the timer.
+        scheduleMiniCollapse()
+        shortcutTileId = tile.id
+        if (tileRepository.activate(tile)) showPanel()
+    }
+
+    /** The open dashboard shows results itself; without it only a shortcut's own result needs a message. */
+    private fun showShortcutResult(completion: TileActionCompletion) {
+        if (completion.tileId != shortcutTileId) return
+        shortcutTileId = null
+        if (panelShowing || !sessionActive) return
+        if (!completion.result.successful || completion.tileId == "boost_memory" ||
+            completion.result.message == context.getString(R.string.tile_full_screen_only)) {
+            Toast.makeText(context, completion.result.message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun setPillExpanded(expanded: Boolean) {
         if (expanded && (!sessionActive || !gameVisible || !barReady || shouldClose || panelShowing || gameTaskHidden)) return
+        // Shortcuts show their state at once, like the tiles of an opening dashboard.
+        if (expanded && tileRepository.miniTileIds.isNotEmpty()) tileRepository.refreshPlatformStates()
         if (expanded && miniDashboardOnly(showFpsState.value,
-                tileRepository.recordingState.value.phase == RecordingPhase.ACTIVE)) {
+                tileRepository.recordingState.value.phase == RecordingPhase.ACTIVE,
+                tileRepository.miniTiles.isNotEmpty())) {
             showPanel()
             return
         }
@@ -952,20 +990,33 @@ class GameSidebar(
         pillExpanded = expanded
         if (expanded) pillSnapState.value = false
         pillExpandedState.value = expanded
+        if (!expanded && !shortcutTouchBounds.isEmpty) {
+            shortcutTouchBounds.setEmpty()
+            publishBarBounds()
+        }
         notifyUiBlocking()
         isIdleState.value = false
         if (expanded) scheduleMiniCollapse() else scheduleIdle()
         updateFpsTracking()
     }
 
+    private fun publishBarBounds() {
+        updateGestureExclusions()
+        gameBarView.removeCallbacks(syncBarTouchRegion)
+        gameBarView.post(syncBarTouchRegion)
+    }
+
     private fun updateGestureExclusions() {
         if (!::gameBarView.isInitialized) return
         val bounds = Rect(barTouchBounds)
-        if (pillExpanded) {
+        // Beside shortcuts the bar is already reported without its space at the screen edge.
+        if (pillExpanded && shortcutTouchBounds.isEmpty) {
             if (circleOnLeft) bounds.left += px(8) else bounds.right -= px(8)
         }
         gameBarView.systemGestureExclusionRects =
-            if (sessionActive && !handleHidden && !bounds.isEmpty) listOf(bounds) else emptyList()
+            if (sessionActive && !handleHidden && !bounds.isEmpty)
+                listOf(bounds, Rect(shortcutTouchBounds)).filterNot { it.isEmpty }
+            else emptyList()
     }
 
     private fun collapseVerticalPill() {
@@ -1026,10 +1077,24 @@ class GameSidebar(
         scheduleIdle()
     }
 
+    private fun dockedGravity() = Gravity.TOP or (if (circleOnLeft) Gravity.LEFT else Gravity.RIGHT)
+
+    /** Resizes the window when shortcuts appear or disappear. */
+    private fun syncBarWindow() {
+        val shortcuts = tileRepository.miniTiles.isNotEmpty()
+        if (!gameBarView.isAttachedToWindow || (gameBarLayoutParam.width == px(miniWindowWidthDp(shortcuts)) &&
+                gameBarLayoutParam.height == px(miniWindowHeightDp(shortcuts)))) return
+        // Another gravity means a drag, and its end docks the bar.
+        if (gameBarLayoutParam.gravity != dockedGravity()) return
+        dockGameBar()
+        runCatching { wm.updateViewLayout(gameBarView, gameBarLayoutParam) }
+    }
+
     private fun dockGameBar(handleTop: Int = handleCenterY - px(HANDLE_HEIGHT_DP) / 2) {
-        gameBarLayoutParam.width = px(MINI_WIDTH_DP)
-        gameBarLayoutParam.height = px(MINI_RECORDING_HEIGHT_DP)
-        gameBarLayoutParam.gravity = Gravity.TOP or (if (circleOnLeft) Gravity.LEFT else Gravity.RIGHT)
+        val shortcuts = tileRepository.miniTiles.isNotEmpty()
+        gameBarLayoutParam.width = px(miniWindowWidthDp(shortcuts))
+        gameBarLayoutParam.height = px(miniWindowHeightDp(shortcuts))
+        gameBarLayoutParam.gravity = dockedGravity()
         gameBarLayoutParam.x = if (circleOnLeft) safeLeft else safeRight
         positionGameBar(handleTop)
     }
