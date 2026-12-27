@@ -195,6 +195,14 @@ fun GamePanelCard(
             openSettings(GameSettingsDestination.MODE)
         }
     }; Unit }
+    val chooseMode: (GameMode) -> Unit = { mode ->
+        scope.launch {
+            val result = SessionOptions.chooseMode(context, mode.toSystemGameMode())
+            if (result != GameStateOwner.Result.OK) {
+                message(context.getString(R.string.game_mode_change_failed))
+            }
+        }
+    }
     LaunchedEffect(tileRepository) {
         tileRepository.actionResults.collect { completion -> message(completion.result.message) }
     }
@@ -244,15 +252,12 @@ fun GamePanelCard(
                             onGraph = { graphExpanded = !graphExpanded }, onEdit = { editing = true },
                             onSettings = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) })
                         DashboardModes(selectedMode, compact, Modifier.padding(horizontal = px).padding(top = if (compact) 4.dp else 8.dp),
-                            onNone = noneAction, onMode = { mode ->
-                                scope.launch {
-                                    val result = SessionOptions.chooseMode(context, mode.toSystemGameMode())
-                                    if (result != GameStateOwner.Result.OK) {
-                                        message(context.getString(R.string.game_mode_change_failed))
-                                    }
-                                }
-                            })
+                            onNone = noneAction, onMode = chooseMode)
                         DashboardPreset(gamePackage, selectedMode, revision, edge = px, onOpen = onDismiss)
+                        if (rememberThermalSevere()) DashboardHeat(
+                            Modifier.padding(horizontal = px).padding(top = 4.dp, bottom = 4.dp),
+                            onBalanced = if (selectedMode == GameMode.Performance) ({ chooseMode(GameMode.Balanced) })
+                                else null)
                         ScrollEdge(scrolled, gap = 2.dp)
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
                             .padding(horizontal = px).padding(top = 8.dp, bottom = if (tablet) 8.dp else 12.dp)) {
@@ -393,6 +398,27 @@ private fun DashboardPreset(packageName: String, mode: GameMode, revision: Int, 
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (enabled) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Tells that the device is hot; [onBalanced] offers the cooler mode when the game runs in Performance. */
+@Composable
+private fun DashboardHeat(modifier: Modifier, onBalanced: (() -> Unit)?) {
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer) {
+        Row(Modifier.heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Thermostat, null, Modifier.size(20.dp))
+            Text(stringResource(R.string.thermal_hot), Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelLarge)
+            // Both wrap with large text, so the button cannot push the warning out.
+            if (onBalanced != null) TextButton(onClick = onBalanced,
+                modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
+                Text(stringResource(R.string.thermal_switch_balanced))
             }
         }
     }

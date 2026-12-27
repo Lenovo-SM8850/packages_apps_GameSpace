@@ -40,8 +40,12 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -49,6 +53,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.android.axion.compose.lifecycle.repeatWhenAttached
 import io.chaldeaprjkt.gamespace.data.AppSettings
 import io.chaldeaprjkt.gamespace.gamebar.rememberBatteryInfo
+import io.chaldeaprjkt.gamespace.gamebar.rememberThermalSevere
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -316,9 +321,14 @@ class StatsOverlay(
     }
 }
 
+private val TemperatureItems = setOf(PerfItem.BATTERY_TEMP, PerfItem.CPU_TEMP, PerfItem.GPU_TEMP)
+
 @Composable
 private fun StatsStrip(fpsText: String, idle: Boolean, compact: Boolean, items: List<PerfItem>) {
     val battery = rememberBatteryInfo()
+    val severe = rememberThermalSevere()
+    val hotText = stringResource(R.string.thermal_hot)
+    val hotColor = MaterialTheme.colorScheme.error
     val values by rememberPerfValues(items.toSet())
     val opacity = animateFloatAsState(if (idle) 0.7f else 1f,
         animationSpec = tween(if (idle) 350 else 0), label = "statsOpacity")
@@ -335,13 +345,18 @@ private fun StatsStrip(fpsText: String, idle: Boolean, compact: Boolean, items: 
         if (compact) {
             // Without labels the frame rate carries its unit, as the clocks do.
             val fpsUnit = stringResource(R.string.perf_value_fps, "%s")
-            Text(shown.zip(items).joinToString(" · ") { (entry, item) ->
-                if (item == PerfItem.FPS && entry.first != "–") fpsUnit.format(entry.first)
-                else entry.first
+            Text(buildAnnotatedString {
+                shown.zip(items).forEachIndexed { index, (entry, item) ->
+                    if (index > 0) append(" · ")
+                    if (item == PerfItem.FPS && entry.first != "–") append(fpsUnit.format(entry.first))
+                    else if (severe && item in TemperatureItems) withStyle(SpanStyle(color = hotColor)) { append(entry.first) }
+                    else append(entry.first)
+                }
             },
                 Modifier.graphicsLayer { alpha = opacity.value }
                     .clearAndSetSemantics {
                         contentDescription = shown.joinToString(" · ") { "${it.third}: ${it.first}" }
+                        if (severe && items.any { it in TemperatureItems }) stateDescription = hotText
                     },
                 color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1,
@@ -350,7 +365,10 @@ private fun StatsStrip(fpsText: String, idle: Boolean, compact: Boolean, items: 
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val width = rememberStatWidth()
-            shown.forEach { (value, label, name) -> StatValue(value, label, name, width) }
+            shown.zip(items).forEach { (entry, item) ->
+                StatValue(entry.first, entry.second, entry.third, width,
+                    if (severe && item in TemperatureItems) hotText else null)
+            }
         }
     }
 }
@@ -376,17 +394,21 @@ private fun rememberStatWidth(): Int {
 
 /**
  * A value over its label, [width] pixels wide. A label that does not fit scrolls within it, so a
- * long label in some language does not widen its item.
+ * long label in some language does not widen its item. With an [alert] both turn red.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StatValue(value: String, label: String, name: String, width: Int) {
+private fun StatValue(value: String, label: String, name: String, width: Int, alert: String?) {
+    val color = MaterialTheme.colorScheme
     Layout(content = {
-        Text(value, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, style = StatValueStyle)
+        Text(value, color = if (alert != null) color.error else color.onSurface, maxLines = 1, style = StatValueStyle)
         Text(label, Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp,
+            color = if (alert != null) color.error else color.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp, maxLines = 1)
-    }, modifier = Modifier.clearAndSetSemantics { contentDescription = "$name: $value" }) { parts, _ ->
+    }, modifier = Modifier.clearAndSetSemantics {
+        contentDescription = "$name: $value"
+        if (alert != null) stateDescription = alert
+    }) { parts, _ ->
         val top = parts[0].measure(Constraints(maxWidth = width))
         val bottom = parts[1].measure(Constraints(maxWidth = width))
         layout(width, top.height + bottom.height) {
