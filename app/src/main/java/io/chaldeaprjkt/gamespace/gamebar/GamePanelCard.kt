@@ -291,7 +291,7 @@ fun GamePanelCard(
                                 MusicRow(music, Modifier.padding(top = if (compact) 6.dp else 8.dp))
                             }
                             if (!tablet && tiles.size > mainCount) {
-                                HorizontalDivider(Modifier.padding(top = if (compact) 6.dp else 8.dp))
+                                Spacer(Modifier.height(if (compact) 7.dp else 9.dp))
                                 MoreRow(tiles.size - mainCount, moreExpanded, onToggle = { moreExpanded = !moreExpanded })
                                 if (moreExpanded) {
                                     LaunchedEffect(Unit) {
@@ -306,7 +306,7 @@ fun GamePanelCard(
                             }
                         }
                         if (tablet && tiles.size > mainCount) {
-                            HorizontalDivider()
+                            Spacer(Modifier.height(1.dp))
                             MoreRow(tiles.size - mainCount, moreExpanded, onToggle = { moreExpanded = !moreExpanded },
                                 Modifier.padding(horizontal = px).padding(bottom = 4.dp))
                         }

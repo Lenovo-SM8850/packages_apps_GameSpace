@@ -43,7 +43,7 @@
     <string name="per_app_angle_title">Graphics driver</string>
     <string name="per_app_performance_title">Performance preset</string>
     <string name="per_app_performance_summary">Speeds, heat and benchmark records</string>
-    <string name="per_app_performance_active" translatable="false">%1$s · %2$s</string>
+    <string name="per_app_performance_active" translatable="false">%1$s\n%2$s</string>
     <string name="per_app_keep_aspect_ratio_title">Keep aspect ratio in split screen</string>
     <string name="per_app_keep_aspect_ratio_summary">Show bars instead of stretching the game</string>
     <string name="per_app_unregister">Remove %1$s from library</string>
@@ -282,7 +282,7 @@
     <string name="dashboard_added_main">%1$s added to the main grid</string>
     <string name="dashboard_added_more">%1$s added under More</string>
     <string name="dashboard_more_starts">More starts here</string>
-    <string name="dashboard_gesture_on">Gesture lock on · Swipe twice for system gestures</string>
+    <string name="dashboard_gesture_on">Gesture lock on. Swipe twice for system gestures.</string>
     <string name="dashboard_min">Min</string>
     <string name="dashboard_average">Avg</string>
     <string name="dashboard_max">Max</string>

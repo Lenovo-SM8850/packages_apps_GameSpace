@@ -7,10 +7,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -62,7 +63,7 @@ fun BoxScope.TouchSensitivitySheet(onDismiss: () -> Unit) {
             }
             Switch(checked = highPolling, onCheckedChange = null, enabled = !penInput)
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Spacer(Modifier.height(17.dp))
         // Higher slider position = more sensitive; the node stores the inverted value.
         SensitivitySlider(context.getString(R.string.touch_sensitivity_tap), "${(21 - tap) * 5}%",
             0f..100f, 19, ((21 - tap) * 5).toFloat()) {
