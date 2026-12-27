@@ -932,6 +932,7 @@ class GameSidebar(
                     gameModeUtils = gameModeUtils, systemSettings = settings, tileRepository = tileRepository,
                     mediaVolume = mediaVolume, music = music, gamePackage = packageName,
                     onDismiss = { forceRemovePanel() }, panelWidth = width, maxHeight = height,
+                    handleOnLeft = dockedOnLeftState.value,
                     onEditingChanged = { editingPanel = it }, initialGraphExpanded = initialGraphExpanded)
             }
         }

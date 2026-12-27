@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import io.chaldeaprjkt.gamespace.R
+import io.chaldeaprjkt.gamespace.data.AppSettings
 import io.chaldeaprjkt.gamespace.data.SystemSettings
 import io.chaldeaprjkt.gamespace.gamebar.brightness.BrightnessInteractor
 import io.chaldeaprjkt.gamespace.gamebar.fps.FpsInteractor
@@ -98,6 +99,7 @@ import io.github.miner7222.gamespace.gamebar.RecordingPhase
 import io.github.miner7222.gamespace.gamebar.RecordingState
 import io.github.miner7222.gamespace.gamebar.CrosshairSheet
 import io.github.miner7222.gamespace.gamebar.PerfOverlaySheet
+import io.github.miner7222.gamespace.gamebar.TileLayout
 import io.github.miner7222.gamespace.gamebar.TouchSensitivitySheet
 import io.github.miner7222.gamespace.gamebar.overlayBorder
 import io.github.miner7222.gamespace.gamebar.overlayInnerAlpha
@@ -127,6 +129,7 @@ fun GamePanelCard(
     onDismiss: () -> Unit,
     panelWidth: Dp,
     maxHeight: Dp,
+    handleOnLeft: Boolean = false,
     initialGraphExpanded: Boolean = false,
     onEditingChanged: (Boolean) -> Unit = {},
 ) {
@@ -223,6 +226,9 @@ fun GamePanelCard(
     }
     val recording by tileRepository.recordingState.collectAsState()
     val tiles = tileRepository.tiles
+    val tilesFromHandle = remember(context) { AppSettings(context).tilesFromHandle }
+    // Rows start on the left, or on the right in a right-to-left language.
+    val mirrored = tilesFromHandle && handleOnLeft == (LocalLayoutDirection.current == LayoutDirection.Rtl)
     val scroll = rememberScrollState()
     val scrolled by remember { derivedStateOf { scroll.value > 0 } }
     val panelMotion = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
@@ -268,7 +274,7 @@ fun GamePanelCard(
                                 mediaVolume.openOutputSwitcher()
                             })
                             Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-                            DashboardGrid(tiles.take(mainCount), columns, tablet, compact, tileHeight, recording,
+                            DashboardGrid(tiles.take(mainCount), columns, tablet, compact, tileHeight, recording, mirrored,
                                 onTile = activateTile,
                                 onDefault = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) },
                                 onDetail = { dialogTile = it })
@@ -280,7 +286,7 @@ fun GamePanelCard(
                                         withFrameNanos { }
                                         scroll.animateScrollTo(scroll.maxValue)
                                     }
-                                    DashboardGrid(tiles.drop(mainCount), columns, tablet, compact, tileHeight, recording,
+                                    DashboardGrid(tiles.drop(mainCount), columns, tablet, compact, tileHeight, recording, mirrored,
                                         onTile = activateTile,
                                         onDefault = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) },
                                         onDetail = { dialogTile = it })
@@ -298,7 +304,7 @@ fun GamePanelCard(
                                         withFrameNanos { }
                                         scroll.animateScrollTo(scroll.maxValue)
                                     }
-                                    DashboardGrid(tiles.drop(mainCount), columns, tablet, compact, tileHeight, recording,
+                                    DashboardGrid(tiles.drop(mainCount), columns, tablet, compact, tileHeight, recording, mirrored,
                                         onTile = activateTile,
                                         onDefault = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) },
                                         onDetail = { dialogTile = it })
@@ -686,18 +692,23 @@ private fun DashboardSlider(value: Float, enabled: Boolean, label: String, value
 
 @Composable
 private fun DashboardGrid(tiles: List<TileAction>, columns: Int, tablet: Boolean, compact: Boolean,
-    height: Dp, recording: RecordingState, onTile: (TileAction) -> Unit, onDefault: () -> Unit,
+    height: Dp, recording: RecordingState, mirrored: Boolean, onTile: (TileAction) -> Unit, onDefault: () -> Unit,
     onDetail: (TileAction) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
-        tiles.chunked(columns).forEach { row ->
+    Column(if (mirrored) Modifier.semantics { isTraversalGroup = true } else Modifier,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
+        TileLayout.rows(tiles, columns, mirrored).forEachIndexed { rowIndex, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
-                row.forEach { tile -> key(tile.id) {
-                    TileButton(tile, Modifier.weight(1f), tablet, compact, height, recording,
+                row.forEachIndexed { cell, tile -> if (tile == null) Spacer(Modifier.weight(1f)) else key(tile.id) {
+                    // Mirrored tiles are still read from the first one on, each with its own arrow.
+                    val order = if (mirrored) Modifier.semantics {
+                        isTraversalGroup = true
+                        traversalIndex = (rowIndex * columns + columns - 1 - cell).toFloat()
+                    } else Modifier
+                    TileButton(tile, Modifier.weight(1f).then(order), tablet, compact, height, recording,
                         onClick = { onTile(tile) }, onDefault = onDefault,
                         onDetail = if (tile.id == "fps_info" || tile.id == "crosshair" || tile.togglesLastChoice) ({ onDetail(tile) })
                             else null)
                 } }
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

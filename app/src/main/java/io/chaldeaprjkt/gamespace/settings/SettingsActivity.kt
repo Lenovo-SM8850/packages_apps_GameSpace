@@ -183,8 +183,8 @@ class SettingsActivity : Hilt_SettingsActivity() {
 }
 
 /**
- * Rows of the screen group that exist only globally: handle opacity, handle auto-hide and the
- * quick start apps. They keep their preference keys, so the handle and sidebar update live.
+ * Rows of the screen group that exist only globally: handle opacity, handle auto-hide, the
+ * tile order and the quick start apps. They keep their preference keys, so the handle and sidebar update live.
  */
 @Composable
 private fun GlobalScreenRows(editQuickApps: Boolean, onQuickAppsHandled: () -> Unit) {
@@ -192,6 +192,7 @@ private fun GlobalScreenRows(editQuickApps: Boolean, onQuickAppsHandled: () -> U
     val settings = remember(context) { AppSettings(context) }
     var opacity by remember { mutableIntStateOf(settings.menuOpacity.coerceIn(20, 100)) }
     var autoHide by remember { mutableStateOf(settings.handleAutoHide) }
+    var tilesFromHandle by remember { mutableStateOf(settings.tilesFromHandle) }
     var picking by rememberSaveable { mutableStateOf(false) }
     // The dashboard can ask for the picker directly; consume the request once.
     LaunchedEffect(editQuickApps) {
@@ -202,7 +203,7 @@ private fun GlobalScreenRows(editQuickApps: Boolean, onQuickAppsHandled: () -> U
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         SliderRow(stringResource(R.string.icon_idle_opacity_title), "$opacity%", opacity.toFloat(),
-            20f..100f, 0, groupedShape(0, 3)) { position ->
+            20f..100f, 0, groupedShape(0, 4)) { position ->
             val next = position.roundToInt().coerceIn(20, 100)
             if (next != opacity) {
                 opacity = next
@@ -210,11 +211,15 @@ private fun GlobalScreenRows(editQuickApps: Boolean, onQuickAppsHandled: () -> U
             }
         }
         OptionRow(stringResource(R.string.handle_auto_hide_title),
-            stringResource(R.string.handle_auto_hide_summary), autoHide, groupedShape(1, 3)) {
+            stringResource(R.string.handle_auto_hide_summary), autoHide, groupedShape(1, 4)) {
             autoHide = !autoHide
             settings.handleAutoHide = autoHide
         }
-        OptionRow(stringResource(R.string.quick_start_apps_title), null, null, groupedShape(2, 3)) {
+        OptionRow(stringResource(R.string.tiles_from_handle_title), null, tilesFromHandle, groupedShape(2, 4)) {
+            tilesFromHandle = !tilesFromHandle
+            settings.tilesFromHandle = tilesFromHandle
+        }
+        OptionRow(stringResource(R.string.quick_start_apps_title), null, null, groupedShape(3, 4)) {
             picking = true
         }
     }
