@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dashboard
@@ -127,9 +128,12 @@ fun GameBarView(
         if (!pillExpanded && collapseInstantly) state.snapTo(target, emptySet())
         else state.setTargetScene(target, scope)
     }
+    val activeRecording = recording.phase == RecordingPhase.ACTIVE
+    // A recording keeps the handle, which marks it, fully visible.
+    val faded = isIdle && !pillExpanded && !activeRecording
     val animatedAlpha by animateFloatAsState(
-        targetValue = if (isIdle && !pillExpanded) idleAlpha.coerceIn(0.2f, 1f) else 1f,
-        animationSpec = if (isIdle && !pillExpanded) MaterialTheme.motionScheme.fastEffectsSpec() else snap(),
+        targetValue = if (faded) idleAlpha.coerceIn(0.2f, 1f) else 1f,
+        animationSpec = if (faded) MaterialTheme.motionScheme.fastEffectsSpec() else snap(),
         label = "handleAlpha",
     )
     var startWindowX by remember { mutableIntStateOf(0) }
@@ -182,7 +186,7 @@ fun GameBarView(
         SceneTransitionLayout(state = state, swipeDetector = noSwipe) {
             scene(GameBarScenes.Handle) {
                 EdgeHandle(isLocked, dockedOnLeft, animatedAlpha,
-                    miniDashboardOnly(showFps, recording.phase == RecordingPhase.ACTIVE), onExpanded,
+                    miniDashboardOnly(showFps, activeRecording), activeRecording, onExpanded,
                     Modifier.element(GameBarElements.HandleContent).then(dragModifier))
             }
             scene(GameBarScenes.MiniBar) {
@@ -211,15 +215,17 @@ private fun EdgeHandle(
     onLeft: Boolean,
     alpha: Float,
     opensDashboard: Boolean,
+    recording: Boolean,
     onTap: () -> Unit,
     modifier: Modifier,
 ) {
     val description = stringResource(if (opensDashboard) R.string.gamebar_open_dashboard else R.string.gamebar_open_controls)
-    val lockState = if (locked) stringResource(R.string.dashboard_gesture_on) else null
+    val state = listOfNotNull(if (recording) stringResource(R.string.dashboard_recording) else null,
+        if (locked) stringResource(R.string.dashboard_gesture_on) else null).joinToString(", ")
     Box(modifier.size(HANDLE_WIDTH_DP.dp, HANDLE_HEIGHT_DP.dp).alpha(alpha)
         .semantics {
             contentDescription = description
-            if (lockState != null) stateDescription = lockState
+            if (state.isNotEmpty()) stateDescription = state
         }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
             role = Role.Button, onClickLabel = description, onClick = onTap)
         .padding(horizontal = 4.dp),
@@ -231,6 +237,9 @@ private fun EdgeHandle(
             Box(Modifier.size(4.dp, 28.dp).background(
                 if (locked) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(2.dp)))
+            if (recording) Box(Modifier.align(Alignment.TopCenter).padding(top = 1.dp).size(10.dp)
+                .background(MaterialTheme.colorScheme.surface, CircleShape).padding(1.dp)
+                .background(MaterialTheme.colorScheme.error, CircleShape))
         }
     }
 }
