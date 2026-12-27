@@ -91,6 +91,8 @@ import io.chaldeaprjkt.gamespace.settings.SettingsActivity
 import io.chaldeaprjkt.gamespace.utils.GameModeUtils
 import io.chaldeaprjkt.gamespace.utils.GameStateOwner
 import io.github.miner7222.gamespace.FitLabel
+import io.github.miner7222.gamespace.FpsLimitModel
+import io.github.miner7222.gamespace.FpsLimitState
 import io.github.miner7222.gamespace.GameAspectRatioTile
 import io.github.miner7222.gamespace.gamebar.DashboardDetailSheet
 import io.github.miner7222.gamespace.gamebar.FpsGraphScale
@@ -207,6 +209,26 @@ fun GamePanelCard(
             }
         }
     }
+    val tuning = remember(context, gamePackage) { resolveTuning(context, gamePackage) }
+    val openTuning: () -> Unit = {
+        if (tuning != null) {
+            onDismiss()
+            context.startActivity(tuning.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+    val fpsLimit = remember(context, gamePackage, selectedMode) {
+        FpsLimitModel(context, gamePackage, selectedMode.toSystemGameMode())
+    }
+    val currentFpsLimit by rememberUpdatedState(fpsLimit)
+    var limitExpanded by remember(fpsLimit) { mutableStateOf(false) }
+    val changeLimit: (Int) -> Unit = { limit ->
+        scope.launch {
+            fpsLimit.change(limit) {
+                // The user may have moved on to another mode.
+                if (fpsLimit === currentFpsLimit) message(context.getString(R.string.fps_limit_change_failed))
+            }
+        }
+    }
     LaunchedEffect(tileRepository) {
         tileRepository.actionResults.collect { completion -> message(completion.result.message) }
     }
@@ -222,6 +244,11 @@ fun GamePanelCard(
     val mirrored = tilesFromHandle && handleOnLeft == (LocalLayoutDirection.current == LayoutDirection.Rtl)
     val scroll = rememberScrollState()
     val scrolled by remember { derivedStateOf { scroll.value > 0 } }
+    val toggleLimit: () -> Unit = {
+        limitExpanded = !limitExpanded
+        // The card is the first item of the scrolling body.
+        if (limitExpanded) scope.launch { scroll.animateScrollTo(0) }
+    }
     val panelMotion = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Surface(Modifier.width(panelWidth).height(maxHeight), shape = RoundedCornerShape(28.dp),
@@ -251,7 +278,8 @@ fun GamePanelCard(
                             onSettings = { openSettings(GameSettingsDestination.IN_GAME_OPTIONS) })
                         DashboardModes(selectedMode, compact, Modifier.padding(horizontal = px).padding(top = if (compact) 4.dp else 8.dp),
                             onNone = noneAction, onMode = chooseMode)
-                        DashboardPreset(gamePackage, selectedMode, revision, edge = px, onOpen = onDismiss)
+                        DashboardPreset(fpsLimit, selectedMode, tuning != null, revision, edge = px, expanded = limitExpanded,
+                            onExpand = toggleLimit, onOpen = openTuning)
                         if (rememberThermalSevere()) DashboardHeat(
                             Modifier.padding(horizontal = px).padding(top = 4.dp, bottom = 4.dp),
                             onBalanced = if (selectedMode == GameMode.Performance) ({ chooseMode(GameMode.Balanced) })
@@ -259,6 +287,11 @@ fun GamePanelCard(
                         ScrollEdge(scrolled, gap = 2.dp)
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
                             .padding(horizontal = px).padding(top = 8.dp, bottom = if (tablet) 8.dp else 12.dp)) {
+                            val limitState = fpsLimit.state
+                            if (limitExpanded && tuning != null && limitState != null && limitState.editable) {
+                                DashboardFpsLimit(limitState, enabled = !fpsLimit.changing,
+                                    onLimit = changeLimit, onOpen = openTuning)
+                            }
                             if (graphExpanded) FpsGraph(Modifier.padding(bottom = 10.dp), fpsInteractor)
                             DashboardSliders(interactor, mediaVolume, compact, onOutput = {
                                 onDismiss()
@@ -344,19 +377,17 @@ private fun MoreRow(count: Int, expanded: Boolean, onToggle: () -> Unit, modifie
 }
 
 @Composable
-private fun DashboardPreset(packageName: String, mode: GameMode, revision: Int, edge: Dp, onOpen: () -> Unit) {
+private fun DashboardPreset(fpsLimit: FpsLimitModel, mode: GameMode, tunerInstalled: Boolean, revision: Int, edge: Dp,
+    expanded: Boolean, onExpand: () -> Unit, onOpen: () -> Unit) {
     val context = LocalContext.current
-    val tuning = remember(context, packageName) { resolveTuning(context, packageName) }
-    var name by remember(packageName) { mutableStateOf<String?>(null) }
-    val systemMode = mode.toSystemGameMode()
-    LaunchedEffect(packageName, systemMode, revision) {
-        name = null
-        if (systemMode != 0 && tuning != null) name = withContext(Dispatchers.IO) {
-            queryActivePreset(context, packageName, systemMode, includeMode = false)
-        }
+    val off = mode == GameMode.None
+    LaunchedEffect(fpsLimit, tunerInstalled, revision) {
+        if (tunerInstalled && !off) fpsLimit.refresh()
     }
-    if (tuning != null || systemMode == 0) {
-        val enabled = systemMode != 0 && tuning != null
+    if (tunerInstalled || off) {
+        val enabled = tunerInstalled && !off
+        val state = fpsLimit.state
+        val editable = enabled && state?.editable == true
         Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.CenterStart) {
             Row(Modifier
                 // The profile sits centred under the button of the mode it belongs to, within the row.
@@ -379,23 +410,62 @@ private fun DashboardPreset(packageName: String, mode: GameMode, revision: Int, 
                     layout(width, placeable.height) { placeable.place(x, 0) }
                 }
                 .clip(RoundedCornerShape(16.dp))
-                .clickable(enabled = enabled) {
-                    onOpen()
-                    context.startActivity(tuning!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
+                .clickable(enabled = enabled, onClick = if (editable) onExpand else onOpen)
+                .then(if (editable) Modifier.semantics {
+                    stateDescription = context.getString(if (expanded) R.string.dashboard_expanded else R.string.dashboard_collapsed)
+                } else Modifier)
                 .height(32.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (systemMode == 0) stringResource(R.string.library_tuning_off)
-                    else name ?: stringResource(R.string.per_app_performance_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false).alpha(if (systemMode == 0) 0.42f else 1f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (enabled) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (off) stringResource(R.string.library_tuning_off)
+                        else fpsLimit.preset ?: stringResource(R.string.per_app_performance_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false).alpha(if (off) 0.42f else 1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (enabled && state != null && state.limit > 0) Text(stringResource(R.string.dashboard_fps, state.limit),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                if (enabled) Icon(when {
+                    !editable -> Icons.Rounded.ChevronRight
+                    expanded -> Icons.Rounded.ExpandLess
+                    else -> Icons.Rounded.ExpandMore
+                }, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Shows the limit Game Tuner reported, never the tapped one; [enabled] is false while a change runs. */
+@Composable
+private fun DashboardFpsLimit(state: FpsLimitState, enabled: Boolean, onLimit: (Int) -> Unit, onOpen: () -> Unit) {
+    // An imported preset can have a limit that is not offered.
+    val limits = if (state.limit in state.options) state.options else (state.options + state.limit).sorted()
+    Surface(Modifier.fillMaxWidth().padding(bottom = 10.dp), shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = overlayInnerAlpha()),
+        contentColor = MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
+            Text(stringResource(R.string.fps_limit_title), style = MaterialTheme.typography.titleSmall)
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 48.dp) {
+                FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    limits.forEach { limit -> key(limit) {
+                        FilterChip(selected = limit == state.limit, onClick = { onLimit(limit) },
+                            modifier = Modifier.semantics { role = Role.RadioButton }, enabled = enabled,
+                            label = { Text(if (limit == 0) stringResource(R.string.dashboard_off) else limit.toString()) })
+                    } }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        if (state.refreshRate > 0) Text(stringResource(R.string.fps_limit_refresh, state.refreshRate),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = onOpen) { Text(stringResource(R.string.game_performance)) }
+                }
             }
         }
     }

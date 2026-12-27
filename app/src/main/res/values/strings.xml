@@ -288,6 +288,9 @@
     <string name="music_next">Next</string>
     <string name="dashboard_fps">%1$d FPS</string>
     <string name="dashboard_fps_graph">%1$d frames per second, show graph</string>
+    <string name="fps_limit_title">FPS limit</string>
+    <string name="fps_limit_refresh">Refresh rate %1$d Hz</string>
+    <string name="fps_limit_change_failed">Couldn\'t change FPS limit</string>
     <string name="dashboard_wifi">Wi-Fi connected</string>
     <string name="dashboard_mobile">Mobile network connected</string>
     <string name="dashboard_offline">No network connection</string>
