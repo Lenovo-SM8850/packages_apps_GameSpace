@@ -67,6 +67,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.painter.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
@@ -602,7 +603,9 @@ private fun DashboardSliders(brightness: BrightnessInteractor, media: MediaVolum
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 2.dp)) {
         Row(Modifier.height(if (compact) 40.dp else 48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
-            DashboardSlider(value, info != null, stringResource(R.string.dashboard_brightness), Icons.Rounded.BrightnessMedium,
+            DashboardSlider(value, info != null, stringResource(R.string.dashboard_brightness),
+                if (info == null) "–" else stringResource(R.string.crosshair_value_percent, (value * 100).roundToInt()),
+                Icons.Rounded.BrightnessMedium,
                 compact, Modifier.weight(1f)) { brightness.onUserInteracted(); brightness.setBrightness(it) }
             DashboardAuxButton(compact, secondRow = false, selected = auto == true, enabled = info != null,
                 label = stringResource(R.string.dashboard_auto_brightness), icon = Icons.Rounded.BrightnessAuto,
@@ -611,8 +614,10 @@ private fun DashboardSliders(brightness: BrightnessInteractor, media: MediaVolum
         Row(Modifier.height(if (compact) 40.dp else 48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
             val span = (volume.maximum - volume.minimum).coerceAtLeast(1)
-            DashboardSlider((volume.current - volume.minimum).toFloat() / span, volume.available && !volume.fixed,
-                stringResource(R.string.dashboard_media_volume),
+            val level = (volume.current - volume.minimum).toFloat() / span
+            DashboardSlider(level, volume.available && !volume.fixed, stringResource(R.string.dashboard_media_volume),
+                if (!volume.available) "–"
+                    else stringResource(R.string.crosshair_value_percent, (level * 100).roundToInt()),
                 if (volume.current <= volume.minimum) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, compact, Modifier.weight(1f)) {
                 media.setVolume(volume.minimum + (it * span).roundToInt())
             }
@@ -623,14 +628,16 @@ private fun DashboardSliders(brightness: BrightnessInteractor, media: MediaVolum
 }
 
 @Composable
-private fun DashboardSlider(value: Float, enabled: Boolean, label: String, icon: ImageVector,
-    compact: Boolean, modifier: Modifier, onValue: (Float) -> Unit) {
+private fun DashboardSlider(value: Float, enabled: Boolean, label: String, valueText: String,
+    icon: ImageVector, compact: Boolean, modifier: Modifier, onValue: (Float) -> Unit) {
     val color = MaterialTheme.colorScheme
     val inner = overlayInnerAlpha()
     val currentValue by rememberUpdatedState(onValue)
     val density = LocalDensity.current
     val leading = with(density) { (if (compact) 34.dp else 40.dp).toPx() }
     val end = with(density) { 8.dp.toPx() }
+    val knobGap = with(density) { 6.dp.toPx() }
+    fun knobAt(total: Float) = leading + value * (total - leading - end).coerceAtLeast(0f)
     var width by remember { mutableFloatStateOf(1f) }
     fun updateValue(x: Float) {
         if (enabled) currentValue(((x - leading) / (width - leading - end).coerceAtLeast(1f)).coerceIn(0f, 1f))
@@ -638,6 +645,7 @@ private fun DashboardSlider(value: Float, enabled: Boolean, label: String, icon:
     Box(modifier.height(if (compact) 40.dp else 48.dp).onSizeChanged { width = it.width.toFloat() }
         .semantics {
             contentDescription = label
+            stateDescription = valueText
             progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
             if (!enabled) disabled()
             setProgress { if (enabled) currentValue(it.coerceIn(0f, 1f)); enabled }
@@ -650,16 +658,29 @@ private fun DashboardSlider(value: Float, enabled: Boolean, label: String, icon:
         .pointerInput(enabled, leading) { detectTapGestures { updateValue(it.x) } }
         .pointerInput(enabled, leading) { detectHorizontalDragGestures { event, _ -> event.consume(); updateValue(event.position.x) } }) {
         Canvas(Modifier.fillMaxSize()) {
-            val knob = leading + value * (size.width - leading - end).coerceAtLeast(0f)
+            val knob = knobAt(size.width)
             val track = (if (compact) 28.dp else 40.dp).toPx()
             val top = (size.height - track) / 2
             val active = if (enabled) color.primary else color.onSurface.copy(alpha = 0.38f)
             drawRoundRect(color.surfaceContainerHighest.copy(alpha = inner), Offset(0f, top), Size(size.width, track), CornerRadius(track / 2))
-            drawRoundRect(active, Offset(0f, top), Size((knob - 6.dp.toPx()).coerceAtLeast(0f), track), CornerRadius(track / 2))
+            drawRoundRect(active, Offset(0f, top), Size((knob - knobGap).coerceAtLeast(0f), track), CornerRadius(track / 2))
             drawRoundRect(active, Offset(knob - 2.dp.toPx(), 0f), Size(4.dp.toPx(), size.height), CornerRadius(2.dp.toPx()))
         }
         Icon(icon, null, Modifier.align(Alignment.CenterStart).padding(start = if (compact) 8.dp else 11.dp)
             .size(if (compact) 18.dp else 20.dp), tint = color.onPrimary.copy(alpha = if (enabled) 1f else 0.6f))
+        // Drawn once for each side of the fill's edge, so the value stays readable while it passes under it.
+        listOf(true, false).forEach { overFill ->
+            Box(Modifier.fillMaxSize().clearAndSetSemantics { }.drawWithContent {
+                val edge = (knobAt(size.width) - knobGap).coerceIn(0f, size.width)
+                clipRect(left = if (overFill) 0f else edge, right = if (overFill) edge else size.width) {
+                    this@drawWithContent.drawContent()
+                }
+            }, contentAlignment = Alignment.CenterEnd) {
+                Text(valueText, Modifier.padding(end = 12.dp), fontSize = 12.sp, lineHeight = 16.sp,
+                    color = if (overFill && enabled) color.onPrimary else color.onSurface, maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+            }
+        }
     }
 }
 
