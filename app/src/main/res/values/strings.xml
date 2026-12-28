@@ -18,7 +18,7 @@
     <string name="launch_game">Launch game</string>
 
     <!-- Quick start apps -->
-    <string name="quick_start_apps_title">Quick Start Apps</string>
+    <string name="quick_start_apps_title">Quick-launch apps</string>
     <string name="quick_start_apps_summary">Select apps to launch quickly</string>
 
     <!-- Auto brightness -->
@@ -66,8 +66,8 @@
     <string name="call_declining_in">Declining in %1$d s</string>
 
     <!-- Danmaku Notification Mode -->
-    <string name="danmaku_notification_mode_title">Danmaku notification mode</string>
-    <string name="danmaku_notification_mode_summary">Show notification as danmaku aka bullet comments while game is active</string>
+    <string name="danmaku_notification_mode_title">Bullet notifications</string>
+    <string name="danmaku_notification_mode_summary">Shows notifications as scrolling bullet comments instead of pop-ups in full-screen games</string>
 
     <!-- Backup -->
     <string name="settings_backup_category">Backup</string>
@@ -77,7 +77,7 @@
     <string name="settings_backup_failed">Couldn\'t back up settings</string>
     <string name="settings_restore_title">Restore settings</string>
     <string name="settings_restore_confirm_title">Restore settings?</string>
-    <string name="settings_restore_confirm_body">All settings and the game library are replaced.</string>
+    <string name="settings_restore_confirm_body">All settings and the game library are replaced. Handle and overlay positions are restored only on the same screen size.</string>
     <string name="settings_restore_action">Restore</string>
     <string name="settings_restore_done">Settings restored</string>
     <string name="settings_restore_failed">Couldn\'t restore settings</string>
@@ -198,7 +198,7 @@
 
     <!-- Pulse bass haptics -->
     <string name="pulse_bass_haptics_disabled_title">Disable pulse bass haptics</string>
-    <string name="pulse_bass_haptics_disabled_summary">Automatically disable pulse bass haptics if enabled</string>
+    <string name="pulse_bass_haptics_disabled_summary">Turns off Bass haptics in Pulse visualizer while a game is running</string>
     <string name="pulse_bass_haptics_needs_pulse">Turn on Bass haptics in Pulse visualizer to use this</string>
     <string name="floating_window_unavailable">This app can\'t open in a floating window</string>
     <string name="tile_screen_off">Screen off</string>
@@ -284,7 +284,7 @@
     <string name="tile_reason_full_screen">Full screen only</string>
     <string name="tile_reason_fps_60">60 FPS limit</string>
     <string name="tile_reason_pen_input">Pen input on</string>
-    <string name="tile_reason_danmaku">Bullet alerts on</string>
+    <string name="tile_reason_danmaku">Bullet notifications on</string>
     <!-- Message after turning on the crosshair or bullet notifications in split screen. -->
     <string name="tile_full_screen_only">Shows only in full screen</string>
     <string name="tile_reset_to_default">Reset to default</string>
@@ -305,7 +305,7 @@
     <string name="music_pause">Pause</string>
     <string name="music_next">Next</string>
     <string name="dashboard_fps">%1$d FPS</string>
-    <string name="dashboard_fps_graph">%1$d frames per second, show graph</string>
+    <string name="dashboard_fps_graph">%1$d frames per second, show or hide graph</string>
     <string name="fps_limit_title">FPS limit</string>
     <string name="fps_limit_refresh">Refresh rate %1$d Hz</string>
     <string name="fps_limit_change_failed">Couldn\'t change FPS limit</string>
@@ -319,7 +319,7 @@
     <string name="dashboard_media_output">Media output</string>
     <string name="dashboard_on">On</string>
     <string name="dashboard_off">Off</string>
-    <string name="dashboard_game_default">This game\'s default</string>
+    <string name="dashboard_game_default">Open in-game options</string>
     <string name="dashboard_session_changed">Changed for this session</string>
     <string name="dashboard_record_starting">Starting…</string>
     <string name="dashboard_elapsed_unknown">Time unknown</string>
