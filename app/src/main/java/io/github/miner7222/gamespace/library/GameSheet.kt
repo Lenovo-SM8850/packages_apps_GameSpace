@@ -183,12 +183,12 @@ private fun GameSheetContent(game: LibraryGame, state: LibraryState, library: Li
         }
 
         val rows = mutableListOf<@Composable (Shape) -> Unit>()
-        if (effectiveMode == 0 || tuningIntent != null) rows.add { shape ->
+        if (tuningIntent != null) rows.add { shape ->
             SheetRow(stringResource(R.string.per_app_performance_title),
                 if (effectiveMode == 0) stringResource(R.string.library_tuning_off)
                     else performanceSummary ?: stringResource(R.string.per_app_performance_summary), Icons.Rounded.Speed,
                 shape, enabled = effectiveMode != 0,
-                onClick = { tuningIntent?.let { context.startActivity(it) } })
+                onClick = { context.startActivity(tuningIntent) })
         }
         rows.add { shape ->
             // Touch sensitivity is stored apart from the options and counts as one.

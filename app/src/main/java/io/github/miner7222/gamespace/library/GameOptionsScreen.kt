@@ -39,12 +39,23 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import io.chaldeaprjkt.gamespace.R
+import io.chaldeaprjkt.gamespace.utils.di.ServiceViewEntryPoint
+import io.chaldeaprjkt.gamespace.utils.entryPointOf
 import io.github.miner7222.gamespace.TouchGuardPolicy
 import io.github.miner7222.gamespace.TouchSensitivitySettings
 
 internal data class GameOptionsSnapshot(val effective: Map<GameOption, Int>, val changed: Set<GameOption>, val available: List<GameOption>, val runtimeMode: Int?, val touchChanged: Boolean,
     /** Milliseconds, or null when it is not known. */
-    val screenTimeout: Long?)
+    val screenTimeout: Long?, val pulseHaptics: Boolean) {
+    /** Why [option] has no effect now, as a string resource, or null. */
+    fun blockedReason(option: GameOption, perGame: Boolean): Int? = when {
+        // The default stays editable: a game with its own call handling still uses it.
+        perGame && option == GameOption.CALL_OVERLAY && effective[GameOption.CALLS] != 0 &&
+            effective[GameOption.CALL_DELAY] == 0 -> R.string.call_overlay_needs_delay
+        option == GameOption.HAPTICS && !pulseHaptics -> R.string.pulse_bass_haptics_needs_pulse
+        else -> null
+    }
+}
 
 @Composable
 internal fun rememberGameOptions(store: InGameOptions, packageName: String): GameOptionsSnapshot {
@@ -59,6 +70,8 @@ internal fun rememberGameOptions(store: InGameOptions, packageName: String): Gam
             false, gestureObserver, context.userId)
         context.contentResolver.registerContentObserver(Settings.System.getUriFor(
             Settings.System.SCREEN_OFF_TIMEOUT), false, gestureObserver, context.userId)
+        context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(
+            Settings.Secure.PULSE_BASS_HAPTICS), false, gestureObserver, context.userId)
         // Touch overrides and defaults change the per-game rows without touching the option store.
         listOf(TouchSensitivitySettings.OVERRIDES, TouchSensitivitySettings.DEFAULTS).forEach { key ->
             context.contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false,
@@ -81,7 +94,8 @@ internal fun rememberGameOptions(store: InGameOptions, packageName: String): Gam
             if (SessionOptions.packageName(context) == packageName) SessionOptions.mode(context) else null,
             packageName.isNotEmpty() && TouchSensitivitySettings.hasOverrides(context, packageName),
             Settings.System.getIntForUser(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT,
-                0, context.userId).takeIf { it > 0 }?.toLong())
+                0, context.userId).takeIf { it > 0 }?.toLong(),
+            context.entryPointOf<ServiceViewEntryPoint>().gameSession().pulseBassHapticsMode() != 0)
     }
 }
 
@@ -178,13 +192,16 @@ internal fun GameOptionsContent(packageName: String?, expanded: Boolean, onBack:
                     if (options.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         options.forEachIndexed { index, option ->
                             val value = if (packageName == null) store.global(option) else snapshot.effective.getValue(option)
-                            val summary = if (option.entries != 0) {
+                            val blocked = snapshot.blockedReason(option, packageName != null)
+                            val summary = if (blocked != null) stringResource(blocked)
+                            else if (option.entries != 0) {
                                 val values = context.resources.getStringArray(option.values)
                                 context.resources.getStringArray(option.entries)[values.indexOf(value.toString()).coerceAtLeast(0)]
                             } else if (option.summary != 0) stringResource(option.summary) else null
                             OptionRow(stringResource(option.title), summary,
                                 if (option.entries == 0) value == 1 else null, groupedShape(index, options.size),
                                 changed = packageName != null && option in snapshot.changed,
+                                enabled = blocked == null,
                                 onClick = {
                                     if (option.entries != 0) choice = option
                                     else if (packageName == null) store.setGlobal(option, 1 - value)
@@ -306,14 +323,16 @@ private fun TouchGuardTimeoutNote(timeout: Long, onStayAwake: () -> Unit) {
 
 @Composable
 internal fun OptionRow(title: String, summary: String?, checked: Boolean?,
-    shape: androidx.compose.ui.graphics.Shape, changed: Boolean = false, onClick: () -> Unit) {
+    shape: androidx.compose.ui.graphics.Shape, changed: Boolean = false, enabled: Boolean = true,
+    onClick: () -> Unit) {
     Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        val action = if (checked == null) Modifier.clickable(onClick = onClick)
-            else Modifier.toggleable(checked, role = Role.Switch, onValueChange = { onClick() })
+        val action = if (checked == null) Modifier.clickable(enabled = enabled, onClick = onClick)
+            else Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = { onClick() })
         Row(Modifier.fillMaxWidth().then(action).heightIn(min = 64.dp).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
                 if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (changed) Text(stringResource(R.string.library_option_changed),
@@ -321,7 +340,7 @@ internal fun OptionRow(title: String, summary: String?, checked: Boolean?,
             }
             if (checked != null) {
                 Spacer(Modifier.width(16.dp))
-                Switch(checked, onCheckedChange = null,
+                Switch(checked, onCheckedChange = null, enabled = enabled,
                     thumbContent = { if (checked) Icon(Icons.Rounded.Check, null, Modifier.size(SwitchDefaults.IconSize)) })
             }
         }

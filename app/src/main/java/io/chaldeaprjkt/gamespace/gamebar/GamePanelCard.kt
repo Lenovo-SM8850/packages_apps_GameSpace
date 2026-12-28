@@ -384,8 +384,8 @@ private fun DashboardPreset(fpsLimit: FpsLimitModel, mode: GameMode, tunerInstal
     LaunchedEffect(fpsLimit, tunerInstalled, revision) {
         if (tunerInstalled && !off) fpsLimit.refresh()
     }
-    if (tunerInstalled || off) {
-        val enabled = tunerInstalled && !off
+    if (tunerInstalled) {
+        val enabled = !off
         val state = fpsLimit.state
         val editable = enabled && state?.editable == true
         Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.CenterStart) {
@@ -834,7 +834,8 @@ fun TileButton(tile: TileAction, modifier: Modifier = Modifier, tablet: Boolean 
     Box(modifier.height(height).clip(RoundedCornerShape(radius)).background(background)
         .then(if (action && !alert) Modifier.border(1.dp, color.outlineVariant, RoundedCornerShape(radius)) else Modifier)
         .combinedClickable(onClick = onClick, onClickLabel = actionLabel, onLongClickLabel = defaultLabel,
-            onLongClick = if (tile.isSessionTile) onDefault else null)
+            // The in-game options have no row for an option of all games.
+            onLongClick = if (tile.isSessionTile && allGames == null) onDefault else null)
         .semantics(mergeDescendants = true) {
             contentDescription = listOfNotNull(label, value).joinToString(", ")
             if (tile.kind == TileKind.TOGGLE) toggleableState = if (enabled) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off
@@ -1336,6 +1337,10 @@ fun launchAppInFreeformMode(context: Context, packageName: String,
         onFailure?.invoke()
     }
 }
+
+internal fun Context.canLaunchInFloatingWindow(packageName: String): Boolean =
+    packageManager.getLaunchIntentForPackage(packageName)?.component
+        ?.let { canLaunchInFloatingWindow(it, UserHandle.myUserId()) } == true
 
 private fun Context.canLaunchInFloatingWindow(component: ComponentName, userId: Int): Boolean =
     runCatching {

@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.UserHandle
 import android.provider.Settings
 import io.github.miner7222.gamespace.backup.SettingsBackup
 
@@ -17,8 +18,9 @@ object SidebarVisibility {
     private const val HEADS_UP_SUPPRESSED = "gamespace_heads_up_suppressed"
     private var activePackage: String? = null
 
+    /** The sidebar runs only for the system user. */
     fun isAvailable(context: Context): Boolean = try {
-        context.packageManager.getApplicationInfo(PACKAGE,
+        context.userId == UserHandle.USER_SYSTEM && context.packageManager.getApplicationInfo(PACKAGE,
             PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong())).enabled
     } catch (_: PackageManager.NameNotFoundException) { false }
 

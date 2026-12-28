@@ -28,17 +28,11 @@
     <!-- Lock gesture -->
     <string name="lock_gesture_title">Gesto de bloqueo</string>
     <string name="lock_gesture_summary">Desactivar gestos de pantalla durante el juego</string>
-    <!-- Suppress full screen intent -->
-    <string name="suppress_fullscreen_intent_title">Bloquear eventos en pantalla completa</string>
-    <string name="suppress_fullscreen_intent_summary">Evitar que eventos de pantalla completa como llamadas entrantes aparezcan en el juego</string>
     <!-- Per app settings -->
     <string name="per_app_title">Configurar juego</string>
     <string name="per_app_mode_title">Modo preferido</string>
     <string name="per_app_angle_title">Controlador de gráficos</string>
     <string name="per_app_unregister">Eliminar %1$s de la biblioteca</string>
-    <!-- Disable ADB debugging -->
-    <string name="adb_disabled_title">Desactivar depuración USB</string>
-    <string name="adb_disabled_summary">Inhabilita temporalmente la depuración USB ADB durante el juego</string>
     <!-- Ringer Mode -->
     <string name="in_game_calls_title">Modo de llamada</string>
     <string name="in_game_calls_no_action">Sin acción</string>
@@ -49,8 +43,6 @@
     <!-- Danmaku Notification Mode -->
     <string name="danmaku_notification_mode_title">Modo notificación silenciosa</string>
     <string name="danmaku_notification_mode_summary">Mostrar notificación diseño circular mientras el juego está activo</string>
-    <!-- Gamespace opacity -->
-    <string name="gamespace_menu_opacity_title">Nivel de opacidad del menú de superposición</string>
     <!-- Bypass charging -->
     <string name="bypass_charge_enabled_title">Omitir carga</string>
     <string name="bypass_charge_enabled_summary">Activar omisión de carga mientras juegas</string>
@@ -61,12 +53,7 @@
     <string name="ringer_mode_title">Modo de timbre</string>
     <string name="ringer_mode_silent">Silencio</string>
     <string name="ringer_mode_vibrate">Vibrar</string>
-    <string name="ringer_mode_normal">Normal</string>
     <string name="ringer_mode_no_change">No cambiar</string>
-    <!-- Refresh rate lock -->
-    <string name="refresh_rate_lock_title">Bloqueo de la frecuencia de actualización</string>
-    <string name="refresh_rate_lock_none">Sin bloqueo</string>
-    <string name="refresh_rate_lock_entry"><xliff:g id="rate" ejemplo="120">%1$d</xliff:g> Hz</string>
     <!-- Game Mode Labels -->
     <string name="game_mode_unsupported">No soportado</string>
     <string name="game_mode_balanced">Equilibrado</string>
@@ -84,7 +71,7 @@
     <string name="fps_stats">min %1$d | media %2$d | máx %3$d</string>
     <!-- Tile Labels -->
     <string name="tile_danmaku">Danmaku</string>
-    <string name="tile_stay_awake">Permanecer encendido</string>
+    <string name="tile_stay_awake">Mantener pantalla encendida al jugar</string>
     <string name="tile_wifi">Wi-Fi</string>
     <string name="tile_dnd">No molestar</string>
     <string name="tile_fps_info">Información de FPS</string>
@@ -117,14 +104,13 @@
     <string name="tile_dream">Protector de pantalla</string>
     <string name="tile_reading_mode">Modo de lectura</string>
     <string name="tile_power_share">Carga compartida</string>
-    <string name="tile_caffeine">Mantener pantalla activa</string>
+    <string name="tile_caffeine">Mantener pantalla encendida 5 minutos</string>
     <string name="tile_vpn">VPN</string>
     <string name="tile_cast">Transmitir</string>
     <string name="tile_profiles">Perfiles</string>
     <string name="tile_smart_pixels">Píxeles inteligentes</string>
     <string name="tile_screen_record">Grabación de pantalla</string>
     <string name="tile_screenshot">Captura de pantalla</string>
-    <string name="tile_refresh_rate_lock">Frecuencia de actualización</string>
     <!-- Icon Idle Opacity -->
     <string name="icon_idle_opacity_title">Opacidad de iconos inactivos</string>
     <!-- Auto DND -->
@@ -134,7 +120,6 @@
     <string name="mapper_press_button">Pulsa un botón en tu mando o teclado\u2026</string>
     <string name="mapper_add_point">Añadir punto de toque</string>
     <string name="mapper_delete_point">Eliminar punto de toque</string>
-    <string name="mapper_map_controls">Mapear controles</string>
     <!-- Content Descriptions (Accessibility) -->
     <string name="cd_reject">Rechazar</string>
     <string name="cd_accept">Aceptar</string>
@@ -144,11 +129,8 @@
     <string name="cd_collapse">Contraer</string>
     <string name="cd_expand">Expandir</string>
     <!-- Game Optimization -->
-    <string name="game_optimization_title">Optimización de inicio</string>
     <string name="game_memory_management_title">Administración inteligente de memoria</string>
     <string name="game_memory_management_summary">Borrar automáticamente las aplicaciones en segundo plano al iniciar juegos</string>
-    <string name="game_cache_management_title">Administración de caché</string>
-    <string name="game_cache_management_summary">Optimizar la caché del juego para tiempos de carga más rápidos</string>
     <string name="game_memory_boosted">Memoria optimizada</string>
     <!-- Game auto-detect -->
     <string name="auto_game_detect_title">Detección automática de juegos</string>

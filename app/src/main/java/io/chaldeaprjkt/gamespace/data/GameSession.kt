@@ -271,6 +271,10 @@ class GameSession @Inject constructor(
         TouchSensitivitySettings.beginSession(context, orig.packageName)
     }
 
+    /** The mode outside the session, which holds the setting at 0 while it owns it. */
+    fun pulseBassHapticsMode(): Int = systemSettings.pulseBassHaptics.takeIf { it != 0 }
+        ?: liveState?.takeIf { it.ownsPulseBassHaptics }?.pulseBassHaptics ?: 0
+
     fun captureDndOwnership() {
         val orig = liveState?.takeUnless { it.suspended } ?: return
         if (orig.ownsDnd) return

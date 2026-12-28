@@ -217,9 +217,11 @@ class PlatformTile(
     private val readSavedDifference: () -> Boolean = { false },
     private val readResult: () -> TileActionResult? = { null },
     override val shortLabel: String? = null,
+    private val readLimitReason: () -> String? = { null },
 ) : TileAction {
     override val differsFromSaved: Boolean get() = readSavedDifference()
     override val actionResult: TileActionResult? get() = readResult()
+    override val limitReason: String? get() = readLimitReason()
     val activeState = mutableStateOf(false)
     val availableState = mutableStateOf(false)
     val secondaryLabelState = mutableStateOf<String?>(null)
@@ -787,6 +789,13 @@ class TileRepository @Inject constructor(
             icon = iconRes,
             shortLabel = shortLabel,
             readResult = { latestResults[feature] },
+            // Bullet notifications replace pop-ups over a full screen game.
+            readLimitReason = {
+                if (feature == Feature.HEADS_UP && toggles.isActive(feature) &&
+                    notificationState.value && gameFullscreen.value) {
+                    context.getString(R.string.tile_reason_danmaku)
+                } else null
+            },
             kind = if (feature == Feature.SCREENSHOT) TileKind.ACTION else TileKind.TOGGLE,
             category = when (feature) {
                 Feature.ZEN, Feature.HEADS_UP ->

@@ -76,9 +76,14 @@ internal fun TouchRows(packageName: String?, gestureRow: (@Composable (Shape) ->
         R.string.touch_sensitivity_edge_small, R.string.touch_sensitivity_edge_medium,
         R.string.touch_sensitivity_edge_large)
     val rowCount = if (gestureRow != null) 6 else 5
+    // The default stays editable: a game with its own pen input choice can still use it.
+    val pollingUnused = packageName != null && penInput
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        OptionRow(stringResource(R.string.touch_sensitivity_high_polling), null, highPolling,
-            groupedShape(0, rowCount), changed = changed(TouchSensitivitySettings.KEY_HIGH_POLLING)) {
+        OptionRow(stringResource(R.string.touch_sensitivity_high_polling),
+            if (pollingUnused) stringResource(R.string.touch_sensitivity_high_polling_pen)
+            else null, highPolling, groupedShape(0, rowCount),
+            changed = changed(TouchSensitivitySettings.KEY_HIGH_POLLING),
+            enabled = !pollingUnused) {
             highPolling = !highPolling
             TouchSensitivitySettings.setValue(context, packageName,
                 TouchSensitivitySettings.KEY_HIGH_POLLING, if (highPolling) 1 else 0)

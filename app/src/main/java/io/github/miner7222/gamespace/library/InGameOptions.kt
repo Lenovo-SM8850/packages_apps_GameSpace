@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.wifi.WifiManager
 import android.os.Handler
@@ -201,6 +202,8 @@ class InGameOptions(private val context: Context) {
         when (it) {
             GameOption.WIFI_LOW_LATENCY -> wifiLowLatencySupported()
             GameOption.HAPTICS -> context.getSystemService(Vibrator::class.java)?.hasVibrator() == true
+            GameOption.CALL_OVERLAY, GameOption.CALLS, GameOption.CALL_DELAY ->
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING)
             GameOption.SIDEBAR -> SidebarVisibility.isAvailable(context)
             GameOption.TOUCH_GUARD -> UserActivityReader.supported
             GameOption.BYPASS -> SystemProperties.getBoolean("persist.sys.battery_bypass_supported", false)

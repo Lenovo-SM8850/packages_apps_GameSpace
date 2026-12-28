@@ -91,6 +91,7 @@
     <!-- Call overlay -->
     <string name="call_overlay_enabled_title">Call overlay</string>
     <string name="call_overlay_enabled_summary">Show minimal call overlay to answer/reject calls</string>
+    <string name="call_overlay_needs_delay">Set a longer Auto-handle delay to use this</string>
 
     <!-- Ringer Mode Options -->
     <string name="ringer_mode_title">In-game ringer mode</string>
@@ -198,6 +199,7 @@
     <!-- Pulse bass haptics -->
     <string name="pulse_bass_haptics_disabled_title">Disable pulse bass haptics</string>
     <string name="pulse_bass_haptics_disabled_summary">Automatically disable pulse bass haptics if enabled</string>
+    <string name="pulse_bass_haptics_needs_pulse">Turn on Bass haptics in Pulse visualizer to use this</string>
     <string name="floating_window_unavailable">This app can\'t open in a floating window</string>
     <string name="tile_screen_off">Screen off</string>
     <string name="tile_screen_off_description">Keep the game running with the screen off</string>
@@ -282,6 +284,7 @@
     <string name="tile_reason_full_screen">Full screen only</string>
     <string name="tile_reason_fps_60">60 FPS limit</string>
     <string name="tile_reason_pen_input">Pen input on</string>
+    <string name="tile_reason_danmaku">Bullet alerts on</string>
     <!-- Message after turning on the crosshair or bullet notifications in split screen. -->
     <string name="tile_full_screen_only">Shows only in full screen</string>
     <string name="tile_reset_to_default">Reset to default</string>
@@ -389,6 +392,7 @@
     <string name="perf_overlay_touch_through_summary">Taps on the overlay reach the game. Turn off to move it.</string>
     <string name="perf_overlay_items_title">Overlay items</string>
     <string name="perf_overlay_items_summary">Up to 5 items can be shown.</string>
+    <string name="perf_overlay_items_minimum">At least 1 item stays shown.</string>
     <string name="perf_overlay_move">Move %1$s</string>
     <string name="perf_overlay_move_up">Move up</string>
     <string name="perf_overlay_move_down">Move down</string>

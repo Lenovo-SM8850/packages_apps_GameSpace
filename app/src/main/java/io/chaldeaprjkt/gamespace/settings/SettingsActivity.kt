@@ -43,9 +43,12 @@ import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity
 import dagger.hilt.android.AndroidEntryPoint
 import io.chaldeaprjkt.gamespace.R
 import io.chaldeaprjkt.gamespace.data.AppSettings
+import io.chaldeaprjkt.gamespace.gamebar.canLaunchInFloatingWindow
 import io.github.miner7222.gamespace.backup.BackupController
 import io.github.miner7222.gamespace.library.*
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint(CollapsingToolbarBaseActivity::class)
 class SettingsActivity : Hilt_SettingsActivity() {
@@ -241,19 +244,23 @@ private fun GlobalScreenRows(editQuickApps: Boolean, onQuickAppsHandled: () -> U
 @Composable
 private fun QuickStartAppsDialog(saved: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     val context = LocalContext.current
-    val apps = remember(context) { launchableApps(context) }
     var selection by rememberSaveable { mutableStateOf(saved) }
     // Only seeds the checkboxes; later toggles are tracked in [selection].
     val seed = remember { selection.split(',').filter { it.isNotEmpty() }.toSet() }
+    val apps by produceState<List<PickerApp>?>(null, context) {
+        value = withContext(Dispatchers.IO) { launchableApps(context, seed) }
+    }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.quick_start_apps_title)) },
         text = {
-            AppPickerContent(apps, seed, "", {}) { packageName, checked ->
-                val packages = selection.split(',').filter { it.isNotEmpty() }.toMutableList()
-                if (checked) {
-                    if (packageName !in packages) packages.add(packageName)
-                } else packages.remove(packageName)
-                selection = packages.joinToString(",")
+            apps?.let {
+                AppPickerContent(it, seed, "", {}) { packageName, checked ->
+                    val packages = selection.split(',').filter { it.isNotEmpty() }.toMutableList()
+                    if (checked) {
+                        if (packageName !in packages) packages.add(packageName)
+                    } else packages.remove(packageName)
+                    selection = packages.joinToString(",")
+                }
             }
         },
         confirmButton = {
@@ -264,8 +271,8 @@ private fun QuickStartAppsDialog(saved: String, onDismiss: () -> Unit, onSave: (
         })
 }
 
-/** One entry per launcher package, sorted by label. */
-private fun launchableApps(context: Context): List<PickerApp> {
+/** Launcher packages that open in a floating window, sorted by label; [selected] ones stay removable. */
+private fun launchableApps(context: Context, selected: Set<String>): List<PickerApp> {
     val pm = context.packageManager
     val intent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
     val seen = mutableSetOf<String>()
@@ -273,6 +280,7 @@ private fun launchableApps(context: Context): List<PickerApp> {
     for (info in pm.queryIntentActivities(intent, 0)) {
         val packageName = info.activityInfo?.packageName ?: continue
         if (!seen.add(packageName)) continue
+        if (packageName !in selected && !context.canLaunchInFloatingWindow(packageName)) continue
         try {
             val app = pm.getApplicationInfo(packageName, 0)
             apps.add(PickerApp(pm.getApplicationLabel(app).toString(), packageName, pm.getApplicationIcon(app)))

@@ -234,7 +234,8 @@ fun androidx.compose.foundation.layout.BoxScope.PerfOverlaySheet(onDismiss: () -
             settings.statsOverlayTouchThrough = it
         }
         Spacer(Modifier.height(16.dp))
-        Text(stringResource(R.string.perf_overlay_items_summary),
+        Text(stringResource(if (entries.count { it.shown } == 1) R.string.perf_overlay_items_minimum
+            else R.string.perf_overlay_items_summary),
             Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column {
