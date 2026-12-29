@@ -17,6 +17,7 @@ package io.chaldeaprjkt.gamespace.settings
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -50,10 +51,25 @@ class SettingsFragment : Hilt_SettingsFragment() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.root_preferences, rootKey)
+        // The links are not rows of the list: decide what is shown before the page is.
+        findPreference<Preference>("library_from_gamespace")?.isVisible =
+            activity?.intent?.hasExtra("referer") == true
+        findPreference<Preference>("app_volume_from_gamespace")?.apply {
+            val panel = Intent(Settings.Panel.ACTION_APP_VOLUME).setPackage("com.android.settings")
+            intent = panel
+            isVisible = panel.resolveActivity(context.packageManager) != null
+        }
+        findPreference<Preference>("multi_window_from_gamespace")?.apply {
+            val page = Intent("android.settings.MULTI_WINDOW_SETTINGS")
+                .setPackage("com.android.settings")
+            intent = page
+            isVisible = page.resolveActivity(context.packageManager) != null
+        }
         arguments?.getString("section")?.let { section ->
             val keep = if (section == "main")
-                setOf("library_preferences", "global_in_game_options", "game_tuner", "backup_preferences")
-                else setOf(section, "game_tuner", "backup_preferences")
+                setOf("library_preferences", "global_in_game_options", "game_tuner", "backup_preferences",
+                    "related_settings")
+                else setOf(section, "game_tuner", "backup_preferences", "related_settings")
             for (index in preferenceScreen.preferenceCount - 1 downTo 0) {
                 val preference = preferenceScreen.getPreference(index)
                 if (preference.key !in keep) preferenceScreen.removePreference(preference)
@@ -116,12 +132,9 @@ class SettingsFragment : Hilt_SettingsFragment() {
                 true
             }
         }
-        findPreference<Preference>("library_open")?.apply {
-            isVisible = activity?.intent?.hasExtra("referer") == true
-            setOnPreferenceClickListener {
-                startActivity(Intent(context, LibraryActivity::class.java))
-                true
-            }
+        findPreference<Preference>("library_from_gamespace")?.setOnPreferenceClickListener {
+            startActivity(Intent(context, LibraryActivity::class.java))
+            true
         }
         findPreference<Preference>("game_tuner")?.setOnPreferenceClickListener {
             resolveTuning(requireContext())?.let(::startActivity)
@@ -152,9 +165,6 @@ class SettingsFragment : Hilt_SettingsFragment() {
             systemSettings.autoGameDetect
         findPreference<HideGamesPreference>("gamespace_hide_games")?.refresh()
         findPreference<Preference>("game_tuner")?.isVisible = resolveTuning(requireContext()) != null
-        val count = systemSettings.userGames.size
-        findPreference<Preference>("library_open")?.summary = resources.getQuantityString(
-            R.plurals.library_game_count, count, count)
     }
 
 }

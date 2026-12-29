@@ -39,12 +39,6 @@
             android:defaultValue="1"
             android:persistent="false" />
 
-        <Preference
-            android:key="library_open"
-            android:title="@string/library_open"
-            android:persistent="false"
-            app:isPreferenceVisible="false" />
-
         <io.github.miner7222.gamespace.library.HideGamesPreference
             android:key="gamespace_hide_games"
             android:title="@string/library_hide_title" />
@@ -75,5 +69,23 @@
             android:title="@string/settings_restore_title"
             android:persistent="false" />
     </PreferenceCategory>
+
+    <com.android.settingslib.widget.RelatedSettingsPreference
+        android:key="related_settings"
+        android:order="10000">
+        <Preference
+            android:key="library_from_gamespace"
+            android:title="@string/library_open"
+            android:persistent="false"
+            app:isPreferenceVisible="false" />
+        <Preference
+            android:key="app_volume_from_gamespace"
+            android:title="@string/app_volume_link_title"
+            android:persistent="false" />
+        <Preference
+            android:key="multi_window_from_gamespace"
+            android:title="@string/multi_window_link_title"
+            android:persistent="false" />
+    </com.android.settingslib.widget.RelatedSettingsPreference>
 
 </PreferenceScreen>

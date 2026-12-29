@@ -4,6 +4,7 @@
 -->
 <resources>
     <string name="library_open">Open library</string>
+    <string name="app_volume_link_title">App volume</string>
     <string name="library_continue">Continue playing</string>
     <string name="library_recent">Recently played</string>
     <string name="library_sort_name">Name</string>
@@ -28,10 +29,6 @@
     <string name="library_hide_confirmation_title">Hide games?</string>
     <string name="library_hide_confirmation_body">Library games won\'t show on the Home screen or in the app list.</string>
     <string name="library_hide_action">Hide</string>
-    <plurals name="library_game_count">
-        <item quantity="one">%d game</item>
-        <item quantity="other">%d games</item>
-    </plurals>
     <string name="library_options_defaults">Same as defaults</string>
     <string name="library_option_changed">Changed for this game</string>
     <string name="library_reset_defaults">Reset to defaults</string>
@@ -47,4 +44,5 @@
     <string name="game_mode_none_summary">Leaves performance to the system.</string>
     <string name="library_tuning_off">Off in None mode</string>
     <string name="library_default_mode">Default preferred mode</string>
+    <string name="multi_window_link_title">Multi-window</string>
 </resources>
